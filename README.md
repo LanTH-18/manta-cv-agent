@@ -53,6 +53,16 @@ python discord_bot.py
 | `DISCORD_CHANNEL_ID` | Optional channel restriction |
 | `MASTER_CV_PATH` | Path to master CV (default `master_cv.md`) |
 
+## Repository workflow
+
+`main` is updated **only by the repository owner** (merge via pull request). Do not push directly to `main` from automation or shared environments.
+
+1. Branch from `main`, commit, and push your branch.  
+2. Open a pull request on GitHub.  
+3. The owner reviews and merges when ready.
+
+Local owner workflow: after merge, `git pull origin main` on your machine.
+
 ## License
 
 MIT
