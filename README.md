@@ -30,15 +30,19 @@ Edit those files. Put old resumes in `mycv/` if you want; the agent does not upl
 
 ## Agent skills (prompt engineering)
 
-`skills/` holds instructions for each graph step. The agent loads them automatically:
+All LLM prompts live under `skills/`. Each file starts with YAML frontmatter (`used_for`, `graph_node`) describing what it does; that header is **not** sent to the model.
 
-| File | Graph state |
-|------|-------------|
-| `skills/scrape.md` | Load JD from URL or file |
-| `skills/parse.md` | Extract JD facts |
-| `skills/tailor.md` | Match CV and write the draft |
+See `skills/README.md` for the full index. Main files:
 
-Edit a skill file to change how that step behaves. After edits: `docker compose up -d --build`.
+| File | Role |
+|------|------|
+| `scrape.md` | JD intake rules (scraper/loader; not LLM) |
+| `parse.md` | LLM: extract company, role, requirements |
+| `tailor.md` | LLM: match CV and write draft |
+| `guidelines.md` | Wraps your local `cv_guidelines.md` inside `tailor` |
+| `json_reply.md` | JSON output format suffix for all LLM steps |
+
+Edit skill bodies to change behavior. After edits: `docker compose up -d --build`.
 
 ## Run with Docker Desktop
 
