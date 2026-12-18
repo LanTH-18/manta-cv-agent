@@ -25,7 +25,6 @@ RUN pip install --no-cache-dir -r requirements.txt \
 
 COPY agent.py cli.py discord_bot.py schemas.py ./
 COPY tools ./tools
-COPY templates ./templates
 COPY skills ./skills
 
 # Default: Discord bot (override for one-off CLI runs)

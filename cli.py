@@ -3,7 +3,7 @@ from pathlib import Path
 import typer
 from dotenv import load_dotenv
 from agent import build_graph
-from tools.output_layout import write_draft_outputs
+from tools.output_layout import output_paths, write_draft_outputs
 from tools.pdf_exporter import export_pdf
 
 app = typer.Typer(help="Create fact-grounded, tailored CVs from job description URLs.")
@@ -20,13 +20,28 @@ def main(urls: list[str] = typer.Option(..., "--urls", help="One or more JD URLs
         require_llm_config()
     except RuntimeError as exc:
         raise typer.BadParameter(str(exc)) from exc
-    result = asyncio.run(build_graph().ainvoke({"urls": urls, "cv": cv.read_text(encoding="utf-8")}))
+    result = asyncio.run(
+        build_graph().ainvoke(
+            {
+                "urls": urls,
+                "cv": cv.read_text(encoding="utf-8"),
+                "output_dir": str(output_dir),
+            }
+        )
+    )
     output_dir.mkdir(parents=True, exist_ok=True)
     for item in result["outputs"]:
-        paths = write_draft_outputs(output_dir, item)
-        typer.echo(f"Draft: {paths['md']}\nGap report: {paths['report']}")
+        if item.get("cached"):
+            paths = output_paths(output_dir, item["company"], item["role"])
+            typer.echo(
+                f"Already on file (not regenerated): {paths['folder']}\n"
+                f"Draft: {paths['md']}\nGap report: {paths['report']}"
+            )
+        else:
+            paths = write_draft_outputs(output_dir, item)
+            typer.echo(f"Draft: {paths['md']}\nGap report: {paths['report']}")
         if typer.confirm("Approve and export this CV as PDF?", default=False):
-            export_pdf(item["markdown"], paths["pdf"], Path(__file__).parent / "templates/cv_template.html")
+            export_pdf(item["markdown"], paths["pdf"])
             typer.echo(f"PDF: {paths['pdf']}")
         else:
             typer.echo("PDF export skipped.")

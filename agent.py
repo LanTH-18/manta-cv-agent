@@ -1,8 +1,11 @@
 from langgraph.graph import END, StateGraph
 from typing_extensions import TypedDict
 from schemas import CVOutput, MatchReport, ParsedJD, RequirementMatch
+from pathlib import Path
+
 from tools.jd_loader import load_jd_file
 from tools.llm import chat_json
+from tools.output_layout import try_load_existing
 from tools.prompts import load_cv_guidelines, with_skill
 from tools.scraper import scrape_jd
 
@@ -12,6 +15,7 @@ class State(TypedDict, total=False):
     jd_files: list[dict]  # items: {"name", "bytes"}
     cv: str
     guidelines: str  # optional override; default from cv_guidelines.md
+    output_dir: str  # defaults to outputs; used to skip re-tailoring when draft exists
     jds: list[dict]
     outputs: list[dict]
 
@@ -45,6 +49,7 @@ def parse(state: State):
 
 def tailor(state: State):
     outputs = []
+    out_root = Path(state.get("output_dir") or "outputs")
     guidelines = (state.get("guidelines") or load_cv_guidelines()).strip()
     guidelines_block = ""
     if guidelines:
@@ -56,6 +61,18 @@ def tailor(state: State):
         )
     for raw in state["jds"]:
         jd = ParsedJD.model_validate(raw)
+        existing = try_load_existing(out_root, jd.company, jd.role)
+        if existing:
+            outputs.append(
+                CVOutput(
+                    company=jd.company,
+                    role=jd.role,
+                    markdown=existing["markdown"],
+                    gap_report=MatchReport.model_validate(existing["gap_report"]),
+                ).model_dump(mode="json")
+                | {"cached": True}
+            )
+            continue
         data = chat_json(
             with_skill(
                 "tailor",

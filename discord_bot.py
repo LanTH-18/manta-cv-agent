@@ -8,7 +8,7 @@ from discord import app_commands
 from dotenv import load_dotenv
 
 from agent import build_graph
-from tools.output_layout import write_draft_outputs
+from tools.output_layout import cached_outputs_for_urls, output_paths, write_draft_outputs
 from tools.pdf_exporter import export_pdf
 
 _DISCORD_MSG_LIMIT = 2000
@@ -37,7 +37,7 @@ class ApprovalView(discord.ui.View):
             await interaction.response.send_message("This draft has expired. Submit the JD link or file again.", ephemeral=True)
             return
         try:
-            export_pdf(item["markdown"], item["pdf"], Path(__file__).parent / "templates/cv_template.html")
+            export_pdf(item["markdown"], item["pdf"])
             await interaction.response.send_message(
                 f"{item['mention']} PDF exported to `{item['folder']}`",
                 files=[discord.File(item["pdf"]), discord.File(item["md"])],
@@ -81,15 +81,33 @@ async def cvforge(
         return
     await interaction.response.defer(thinking=True)
     try:
-        payload: dict = {"urls": url_list, "cv": cv_path.read_text(encoding="utf-8")}
-        if jd_files:
-            payload["jd_files"] = jd_files
-        result = await build_graph().ainvoke(payload)
         out_root = Path(os.getenv("OUTPUT_DIR", "outputs"))
         out_root.mkdir(parents=True, exist_ok=True)
         mention = interaction.user.mention
-        for item in result["outputs"]:
-            paths = write_draft_outputs(out_root, item)
+
+        cached = None
+        if url_list and not jd_files:
+            cached = cached_outputs_for_urls(out_root, url_list)
+
+        if cached is not None:
+            outputs = cached
+        else:
+            payload: dict = {
+                "urls": url_list,
+                "cv": cv_path.read_text(encoding="utf-8"),
+                "output_dir": str(out_root),
+            }
+            if jd_files:
+                payload["jd_files"] = jd_files
+            result = await build_graph().ainvoke(payload)
+            outputs = result["outputs"]
+
+        for item in outputs:
+            from_cache = bool(item.get("cached"))
+            if from_cache:
+                paths = output_paths(out_root, item["company"], item["role"])
+            else:
+                paths = write_draft_outputs(out_root, item)
             key = f"{interaction.id}:{paths['folder'].name}"
             pending[key] = {
                 "markdown": item["markdown"],
@@ -99,20 +117,37 @@ async def cvforge(
                 "folder": paths["folder"],
                 "mention": mention,
             }
-            header = (
-                f"{mention} **Tailored CV — {item['company']} · {item['role']}**\n"
-                f"Saved under `{paths['folder']}`\n\n```markdown\n"
-            )
-            footer = "```\nGap report attached. **Approve** to export PDF here, or **Reject** to discard."
+            if from_cache:
+                header = (
+                    f"{mention} **Already on file — {item['company']} · {item['role']}**\n"
+                    f"Reusing your saved CV in `{paths['folder']}` (not regenerated).\n\n```markdown\n"
+                )
+            else:
+                header = (
+                    f"{mention} **Tailored CV — {item['company']} · {item['role']}**\n"
+                    f"Saved under `{paths['folder']}`\n\n```markdown\n"
+                )
+            pdf_ready = paths["pdf"].is_file()
+            if from_cache and pdf_ready:
+                footer = (
+                    "```\nGap report and PDF attached. "
+                    "To force a new draft, remove that folder under `outputs/` and run `/cvforge` again."
+                )
+            elif from_cache:
+                footer = "```\nGap report attached. **Approve** to export PDF, or remove the folder to regenerate."
+            else:
+                footer = "```\nGap report attached. **Approve** to export PDF here, or **Reject** to discard."
             body = item["markdown"]
             max_body = _DISCORD_MSG_LIMIT - len(header) - len(footer) - 40
             if len(body) > max_body:
                 body = body[: max(0, max_body)] + "\n\n… _(continued in attached cv.md)_"
-            await interaction.followup.send(
-                header + body + footer,
-                files=[discord.File(paths["md"]), discord.File(paths["report"])],
-                view=ApprovalView(key),
-            )
+            files = [discord.File(paths["md"])]
+            if paths["report"].is_file():
+                files.append(discord.File(paths["report"]))
+            if pdf_ready:
+                files.append(discord.File(paths["pdf"]))
+            view = None if (from_cache and pdf_ready) else ApprovalView(key)
+            await interaction.followup.send(header + body + footer, files=files, view=view)
     except Exception as exc:
         await interaction.followup.send(f"CVForge could not complete this request: `{type(exc).__name__}: {exc}`")
 
