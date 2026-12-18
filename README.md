@@ -52,10 +52,47 @@ Outputs land under `outputs/<company-role>/` as `cv.md`, `gaps.json`, and `cv.pd
 
 ## Discord bot
 
+### 1. Create the application and bot
+
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications) → **New Application** → name it (e.g. `Manta CV`).
+2. Open **Bot** → **Add Bot** → **Reset Token** and copy the token (you will put it only in **`.env`**, never in git).
+3. Under **Privileged Gateway Intents**, the defaults are enough for slash commands (you do **not** need Message Content for `/cvforge`).
+
+### 2. Invite the bot to your server
+
+1. **OAuth2** → **URL Generator**.
+2. **Scopes:** `bot`, `applications.commands`.
+3. **Bot permissions** (minimum): **Send Messages**, **Attach Files**, **Embed Links**, **Read Message History**, **Use External Emojis** (optional).
+4. Open the generated URL, pick your server, and authorize.
+
+### 3. Create a channel and restrict the bot (recommended)
+
+1. In your server, create a channel for CV work (e.g. `#cvforge` — text channel; make it **private** if only you should see drafts).
+2. Ensure the bot role can **View Channel**, **Send Messages**, and **Attach Files** in that channel (channel overrides or role settings).
+3. Turn on **Developer Mode**: Discord **Settings** → **Advanced** → **Developer Mode**.
+4. Right-click the channel → **Copy Channel ID**.
+5. In **`.env`** set:
+   ```env
+   DISCORD_BOT_TOKEN=your-bot-token
+   DISCORD_CHANNEL_ID=1234567890123456789
+   ```
+   If `DISCORD_CHANNEL_ID` is empty, the bot accepts `/cvforge` in any channel it can access (less private).
+
+### 4. Run the bot locally
+
+From the project root (so `load_dotenv()` finds **`.env`**):
+
 ```bash
-export DISCORD_BOT_TOKEN=...
+source .venv/bin/activate
+pip install -r requirements.txt
 python discord_bot.py
 ```
+
+You should see `CVForge connected as …` in the terminal. Slash commands can take up to **an hour** to appear globally; if `/cvforge` is missing, wait a few minutes and restart the client, or re-run the bot once.
+
+Also set **`OPENAI_API_KEY`** in **`.env`** before running — the bot uses the same key as the CLI.
+
+### 5. Use `/cvforge` in your channel
 
 Slash command **`/cvforge`** — provide **at least one** of:
 
