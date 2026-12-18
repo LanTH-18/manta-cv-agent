@@ -37,7 +37,7 @@ def openai_compat_client() -> OpenAI:
     kwargs: dict = {"api_key": llm_api_key()}
     base = llm_base_url()
     if base:
-        kwargs["base_url"] = base  # required for Huawei MaaS and other non-OpenAI hosts
+        kwargs["base_url"] = base  # required for other non-OpenAI hosts
     return OpenAI(**kwargs)
 
 
@@ -61,7 +61,7 @@ def extract_json_object(text: str) -> dict:
 def chat_json(system_prompt: str) -> dict:
     """Chat completion that must yield one JSON object.
 
-    Some providers (MaaS / reasoning models) ignore JSON mode or wrap the
+    Some providers (reasoning models) ignore JSON mode or wrap the
     answer in markdown. We try JSON mode first, then a plain completion,
     and extract the object from whatever text comes back.
     """

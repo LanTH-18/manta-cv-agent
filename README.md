@@ -104,6 +104,12 @@ docker compose up -d --force-recreate
 | `DISCORD_CHANNEL_ID` | Optional: lock the bot to one channel |
 | `OUTPUT_DIR` | Default `outputs` |
 
+## Owner auto-merge
+
+If **you** (`LanTH-18`) push a branch other than `main`, GitHub Actions opens a pull request and squash-merges it into `main`. Pushes by anyone else are ignored.
+
+The workflow file must already be on the branch you push (commit `.github/workflows/owner-merge-to-main.yml` once).
+
 ## License
 
 MIT
