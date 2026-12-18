@@ -1,6 +1,4 @@
 """Discord interface for CVForge. Run with: python discord_bot.py"""
-import asyncio
-import json
 import os
 import re
 from pathlib import Path
@@ -10,7 +8,10 @@ from discord import app_commands
 from dotenv import load_dotenv
 
 from agent import build_graph
+from tools.output_layout import write_draft_outputs
 from tools.pdf_exporter import export_pdf
+
+_DISCORD_MSG_LIMIT = 2000
 
 load_dotenv()
 intents = discord.Intents.default()
@@ -37,7 +38,10 @@ class ApprovalView(discord.ui.View):
             return
         try:
             export_pdf(item["markdown"], item["pdf"], Path(__file__).parent / "templates/cv_template.html")
-            await interaction.response.send_message("Approved CV and gap report:", files=[discord.File(item["pdf"]), discord.File(item["report"])])
+            await interaction.response.send_message(
+                f"{item['mention']} PDF exported to `{item['folder']}`",
+                files=[discord.File(item["pdf"]), discord.File(item["md"])],
+            )
         except Exception as exc:
             pending[self.key] = item
             await interaction.response.send_message(f"PDF export failed: {exc}", ephemeral=True)
@@ -81,17 +85,34 @@ async def cvforge(
         if jd_files:
             payload["jd_files"] = jd_files
         result = await build_graph().ainvoke(payload)
-        outdir = Path(os.getenv("OUTPUT_DIR", "outputs")); outdir.mkdir(parents=True, exist_ok=True)
+        out_root = Path(os.getenv("OUTPUT_DIR", "outputs"))
+        out_root.mkdir(parents=True, exist_ok=True)
+        mention = interaction.user.mention
         for item in result["outputs"]:
-            safe = re.sub(r"[^a-z0-9]+", "-", f"{item['company']}-{item['role']}".lower()).strip("-") or "cv"
-            md = outdir / f"{safe}.md"; report = outdir / f"{safe}-gaps.json"; pdf = outdir / f"{safe}.pdf"
-            md.write_text(item["markdown"], encoding="utf-8")
-            report.write_text(json.dumps(item["gap_report"], ensure_ascii=False, indent=2), encoding="utf-8")
-            key = f"{interaction.id}:{safe}"
-            pending[key] = {"markdown": item["markdown"], "pdf": pdf, "report": report}
-            preview = item["markdown"]
-            if len(preview) > 1500: preview = preview[:1500] + "…"
-            await interaction.followup.send(f"**Draft: {item['company']} — {item['role']}**\n{preview}\n\nReview the Markdown and gap report, then approve PDF export or reject.", files=[discord.File(md), discord.File(report)], view=ApprovalView(key))
+            paths = write_draft_outputs(out_root, item)
+            key = f"{interaction.id}:{paths['folder'].name}"
+            pending[key] = {
+                "markdown": item["markdown"],
+                "pdf": paths["pdf"],
+                "md": paths["md"],
+                "report": paths["report"],
+                "folder": paths["folder"],
+                "mention": mention,
+            }
+            header = (
+                f"{mention} **Tailored CV — {item['company']} · {item['role']}**\n"
+                f"Saved under `{paths['folder']}`\n\n```markdown\n"
+            )
+            footer = "```\nGap report attached. **Approve** to export PDF here, or **Reject** to discard."
+            body = item["markdown"]
+            max_body = _DISCORD_MSG_LIMIT - len(header) - len(footer) - 40
+            if len(body) > max_body:
+                body = body[: max(0, max_body)] + "\n\n… _(continued in attached cv.md)_"
+            await interaction.followup.send(
+                header + body + footer,
+                files=[discord.File(paths["md"]), discord.File(paths["report"])],
+                view=ApprovalView(key),
+            )
     except Exception as exc:
         await interaction.followup.send(f"CVForge could not complete this request: `{type(exc).__name__}: {exc}`")
 

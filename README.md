@@ -4,7 +4,18 @@ LangGraph-powered agent that scrapes job description URLs, tailors your master C
 
 **What lives on `main` (GitHub):** application code, HTML template, `master_cv.example.md`, and docs.
 
-**What stays local (never commit):** your real `master_cv.md`, raw files in `mycv/`, and generated `outputs/`. Clone the product, then add your own data on your machine.
+**What stays local (never commit):** **`.env`** (including `OPENAI_API_KEY` and `DISCORD_BOT_TOKEN`), your real `master_cv.md`, raw files in `mycv/`, and generated `outputs/`. Clone the product, then add your own secrets and data on your machine.
+
+### API keys and secrets
+
+| Secret | Where it lives |
+|--------|----------------|
+| `OPENAI_API_KEY` | **Only** in `.env` on your machine (gitignored) |
+| `DISCORD_BOT_TOKEN` | Same — `.env` only |
+
+- Copy **`cp .env.example .env`** and paste keys into **`.env`**. Never put real keys in `.env.example`, code, or commits.
+- The app loads secrets via `python-dotenv` from `.env` when you run the CLI or Discord bot.
+- Git is configured to ignore `.env`; only the empty template **`.env.example`** is tracked on GitHub.
 
 ## Quick start
 
@@ -37,7 +48,7 @@ Then run:
 python cli.py --urls "https://example.com/job-posting"
 ```
 
-Outputs land in `outputs/` as Markdown drafts, gap reports (JSON), and PDFs after approval.
+Outputs land under `outputs/<company-role>/` as `cv.md`, `gaps.json`, and `cv.pdf` (after approval). The Discord bot posts your tailored CV in the channel (with `@you`) and attaches the same files.
 
 ## Discord bot
 

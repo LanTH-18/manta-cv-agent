@@ -1,3 +1,4 @@
+# Secrets: OPENAI_API_KEY, DISCORD_BOT_TOKEN, etc.
 .env
 .env.*
 !.env.example
