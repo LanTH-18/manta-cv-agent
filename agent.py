@@ -4,11 +4,13 @@ from langgraph.graph import END, StateGraph
 from openai import OpenAI
 from typing_extensions import TypedDict
 from schemas import CVOutput, MatchReport, ParsedJD, RequirementMatch
+from tools.jd_loader import load_jd_file
 from tools.scraper import scrape_jd
 
 
 class State(TypedDict, total=False):
     urls: list[str]
+    jd_files: list[dict]  # items: {"name", "bytes"}
     cv: str
     jds: list[dict]
     outputs: list[dict]
@@ -23,7 +25,12 @@ def _json(prompt: str) -> dict:
 
 async def scrape(state: State):
     import asyncio
-    return {"jds": await asyncio.gather(*(scrape_jd(url) for url in state["urls"]))}
+
+    urls = state.get("urls") or []
+    files = state.get("jd_files") or []
+    scraped = await asyncio.gather(*(scrape_jd(url) for url in urls))
+    loaded = [load_jd_file(f["name"], f["bytes"]) for f in files]
+    return {"jds": [*scraped, *loaded]}
 
 
 def parse(state: State):

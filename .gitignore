@@ -1,3 +1,4 @@
+# Secrets: OPENAI_API_KEY, DISCORD_BOT_TOKEN, etc.
 .env
 .env.*
 !.env.example
@@ -11,3 +12,8 @@ dist/
 *.egg-info/
 .postmortems/
 .DS_Store
+
+# Your usage (keep on disk only — not part of the product on `main`)
+master_cv.md
+mycv/
+outputs/
