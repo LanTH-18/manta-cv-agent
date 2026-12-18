@@ -1,4 +1,7 @@
-"""Discord interface for CVForge. Run with: python discord_bot.py"""
+"""Discord interface for CVForge. Run with: python discord_bot.py
+
+Flow: /cvforge → (optional cache hit) → LangGraph → post draft → Approve writes PDF.
+"""
 import os
 import re
 from pathlib import Path
@@ -11,23 +14,27 @@ from agent import build_graph
 from tools.output_layout import cached_outputs_for_urls, output_paths, write_draft_outputs
 from tools.pdf_exporter import export_pdf
 
-_DISCORD_MSG_LIMIT = 2000
+_DISCORD_MSG_LIMIT = 2000  # Discord hard cap; longer CVs are truncated in the chat body
 
 load_dotenv()
 intents = discord.Intents.default()
 client = discord.Client(intents=intents)
 tree = app_commands.CommandTree(client)
+# In-memory drafts waiting for Approve/Reject. Lost if the bot restarts.
 pending: dict[str, dict] = {}
 
 
 def _allowed(interaction: discord.Interaction) -> bool:
+    """If DISCORD_CHANNEL_ID is set, ignore commands from other channels."""
     channel = os.getenv("DISCORD_CHANNEL_ID", "").strip()
     return not channel or str(interaction.channel_id) == channel
 
 
 class ApprovalView(discord.ui.View):
+    """Approve / Reject buttons shown under a new (or cached-but-no-PDF) draft."""
+
     def __init__(self, key: str):
-        super().__init__(timeout=86400)
+        super().__init__(timeout=86400)  # buttons expire after 24 hours
         self.key = key
 
     @discord.ui.button(label="Approve and export PDF", style=discord.ButtonStyle.success)
@@ -43,7 +50,7 @@ class ApprovalView(discord.ui.View):
                 files=[discord.File(item["pdf"]), discord.File(item["md"])],
             )
         except Exception as exc:
-            pending[self.key] = item
+            pending[self.key] = item  # keep the draft so Approve can be retried
             await interaction.response.send_message(f"PDF export failed: {exc}", ephemeral=True)
 
     @discord.ui.button(label="Request changes / reject", style=discord.ButtonStyle.secondary)
@@ -79,12 +86,15 @@ async def cvforge(
     if not cv_path.is_file():
         await interaction.response.send_message(f"Master CV not found: `{cv_path}`", ephemeral=True)
         return
+    # Discord requires a reply within a few seconds; defer while scrape/LLM runs.
     await interaction.response.defer(thinking=True)
     try:
         out_root = Path(os.getenv("OUTPUT_DIR", "outputs"))
         out_root.mkdir(parents=True, exist_ok=True)
         mention = interaction.user.mention
 
+        # Fast path: every URL already has a saved folder (matched via gaps.json jd.url).
+        # File uploads skip this path because there is no stable URL until parse.
         cached = None
         if url_list and not jd_files:
             cached = cached_outputs_for_urls(out_root, url_list)
@@ -146,6 +156,7 @@ async def cvforge(
                 files.append(discord.File(paths["report"]))
             if pdf_ready:
                 files.append(discord.File(paths["pdf"]))
+            # Cached + PDF already exists: attachments only, no Approve button.
             view = None if (from_cache and pdf_ready) else ApprovalView(key)
             await interaction.followup.send(header + body + footer, files=files, view=view)
     except Exception as exc:
@@ -154,7 +165,7 @@ async def cvforge(
 
 @client.event
 async def on_ready():
-    await tree.sync()
+    await tree.sync()  # register /cvforge with Discord
     print(f"CVForge connected as {client.user}")
 
 

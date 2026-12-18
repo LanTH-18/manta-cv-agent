@@ -1,3 +1,4 @@
+# bot: always-on Discord process. cli: optional one-off (`docker compose --profile cli run cli`).
 services:
   bot:
     build: .

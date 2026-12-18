@@ -1,3 +1,4 @@
+# Image used by docker-compose. Personal files (.env, master_cv.md) are mounted at runtime.
 FROM python:3.12-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

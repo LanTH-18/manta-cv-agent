@@ -1,4 +1,4 @@
-"""Per-JD output folders under the configured outputs root."""
+"""Per-JD folders under outputs/: <company-role-slug>/{cv.md, gaps.json, cv.pdf}."""
 from __future__ import annotations
 
 import json
@@ -7,6 +7,7 @@ from pathlib import Path
 
 
 def jd_slug(company: str, role: str) -> str:
+    """Turn 'Aitomatic' + 'Forward Deployed Engineer' into a folder name."""
     return re.sub(r"[^a-z0-9]+", "-", f"{company}-{role}".lower()).strip("-") or "cv"
 
 
@@ -17,6 +18,7 @@ def jd_output_dir(base: Path, company: str, role: str) -> Path:
 
 
 def output_paths(base: Path, company: str, role: str) -> dict[str, Path]:
+    """Paths for one job. Does not create the folder (safe for cache lookups)."""
     folder = base / jd_slug(company, role)
     return {
         "folder": folder,
@@ -27,6 +29,7 @@ def output_paths(base: Path, company: str, role: str) -> dict[str, Path]:
 
 
 def _load_folder_output(folder: Path, company: str, role: str) -> dict | None:
+    """Read cv.md (+ gaps.json if present). None if there is no usable draft."""
     paths = {
         "folder": folder,
         "md": folder / "cv.md",
@@ -67,7 +70,7 @@ def try_load_existing(base: Path, company: str, role: str) -> dict | None:
 
 
 def find_existing_by_url(base: Path, url: str) -> dict | None:
-    """Match a prior run by JD URL stored in gaps.json."""
+    """Match a prior run by the JD URL stored inside gaps.json."""
     url = (url or "").strip()
     if not url or not base.is_dir():
         return None
@@ -95,7 +98,7 @@ def find_existing_by_url(base: Path, url: str) -> dict | None:
 
 
 def cached_outputs_for_urls(base: Path, urls: list[str]) -> list[dict] | None:
-    """If every URL has a saved output folder, return them; else None (run the agent)."""
+    """If every URL already has a saved folder, return those drafts; else None."""
     if not urls:
         return None
     hits: list[dict] = []
@@ -108,7 +111,7 @@ def cached_outputs_for_urls(base: Path, urls: list[str]) -> list[dict] | None:
 
 
 def write_draft_outputs(base: Path, item: dict) -> dict[str, Path]:
-    """Write cv.md and gaps.json; return paths including reserved cv.pdf path."""
+    """Write cv.md and gaps.json for a new draft. PDF is created later on Approve."""
     paths = output_paths(base, item["company"], item["role"])
     paths["folder"].mkdir(parents=True, exist_ok=True)
     paths["md"].write_text(item["markdown"], encoding="utf-8")

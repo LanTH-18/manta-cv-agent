@@ -1,4 +1,8 @@
-"""OpenAI-compatible LLM client (OpenAI, Huawei Cloud MaaS, etc.)."""
+"""OpenAI-compatible LLM client (OpenAI, Huawei Cloud MaaS, etc.).
+
+Config comes from .env: LLM_API_KEY, LLM_BASE_URL, LLM_MODEL.
+Older OPENAI_* names still work as fallbacks.
+"""
 from __future__ import annotations
 
 import json
@@ -33,7 +37,7 @@ def openai_compat_client() -> OpenAI:
     kwargs: dict = {"api_key": llm_api_key()}
     base = llm_base_url()
     if base:
-        kwargs["base_url"] = base
+        kwargs["base_url"] = base  # required for Huawei MaaS and other non-OpenAI hosts
     return OpenAI(**kwargs)
 
 
@@ -55,7 +59,12 @@ def extract_json_object(text: str) -> dict:
 
 
 def chat_json(system_prompt: str) -> dict:
-    """Chat completion that must yield one JSON object (MaaS / reasoning-model tolerant)."""
+    """Chat completion that must yield one JSON object.
+
+    Some providers (MaaS / reasoning models) ignore JSON mode or wrap the
+    answer in markdown. We try JSON mode first, then a plain completion,
+    and extract the object from whatever text comes back.
+    """
     from tools.prompts import json_reply_suffix
 
     client = openai_compat_client()
@@ -71,7 +80,7 @@ def chat_json(system_prompt: str) -> dict:
             response = client.chat.completions.create(**kwargs)
         except Exception as exc:
             if attempt == 0:
-                continue
+                continue  # JSON mode unsupported → retry without it
             raise RuntimeError(f"LLM request failed: {type(exc).__name__}: {exc}") from exc
         last_text = response.choices[0].message.content or ""
         try:

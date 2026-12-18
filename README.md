@@ -2,6 +2,32 @@
 
 Tailors your CV to a job description. Facts come from your local files; the model must not invent experience.
 
+## How the code fits together
+
+```
+Discord /cvforge  or  python cli.py
+        │
+        ▼
+   agent.py  (LangGraph)
+        scrape  →  tools/scraper.py  or  tools/jd_loader.py
+        parse   →  skills/parse.md   +  tools/llm.py
+        tailor  →  skills/tailor.md  +  master_cv.md  (+ cv_guidelines.md)
+        │
+        ▼
+   outputs/<company-role>/   cv.md   gaps.json   cv.pdf (after Approve)
+```
+
+| Path | Role |
+|------|------|
+| `agent.py` | Graph: scrape → parse → tailor. Reuses a folder if that job already exists. |
+| `discord_bot.py` | `/cvforge`, cache by JD URL, Approve/Reject PDF. |
+| `cli.py` | Same graph from the terminal. |
+| `schemas.py` | Pydantic shapes for parsed JD, matches, and CV output. |
+| `tools/` | LLM client, prompts, scrape/load JD, output folders, PDF. |
+| `skills/` | Prompt text. YAML frontmatter is notes only; the body is sent to the model. |
+
+Read the comments at the top of each `.py` file for the step-by-step flow.
+
 ## Security
 
 Keep these **only on your machine** (gitignored, not copied into the Docker image):
