@@ -21,17 +21,10 @@ class RequirementMatch(BaseModel):
 
 
 class MatchReport(BaseModel):
-    """Saved as outputs/<slug>/gaps.json."""
+    """Saved as outputs/<profile>/<slug>/gaps.json."""
 
     jd: ParsedJD
     matches: list[RequirementMatch] = Field(default_factory=list)
-
-
-class TailoredBullet(BaseModel):
-    """Unused leftover shape; kept so older notes that mention it still make sense."""
-
-    text: str
-    source_evidence: str
 
 
 class CVOutput(BaseModel):

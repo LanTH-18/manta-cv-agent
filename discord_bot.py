@@ -1,47 +1,109 @@
 """Discord interface for CVForge. Run with: python discord_bot.py
 
-Flow: /cvforge → (optional cache hit) → LangGraph → post draft → Approve writes PDF.
+Flow: pick a profile → /cvforge → pipeline.run_for_profile → Approve writes PDF.
 """
 import os
 import re
-from pathlib import Path
 
 import discord
 from discord import app_commands
 from dotenv import load_dotenv
 
-from agent import build_graph
-from tools.output_layout import cached_outputs_for_urls, output_paths, write_draft_outputs
+from pipeline import run_for_profile
+from tools.jd_loader import load_jd_file
 from tools.pdf_exporter import export_pdf
+from tools.privacy import require_host_storage
+from tools.profiles import create_profile, ensure_profiles, list_profiles, resolve_profile
 
-_DISCORD_MSG_LIMIT = 2000  # Discord hard cap; longer CVs are truncated in the chat body
+_DISCORD_MSG_LIMIT = 2000
 
 load_dotenv()
+require_host_storage()
+ensure_profiles()
 intents = discord.Intents.default()
 client = discord.Client(intents=intents)
 tree = app_commands.CommandTree(client)
-# In-memory drafts waiting for Approve/Reject. Lost if the bot restarts.
-pending: dict[str, dict] = {}
+pending: dict[str, dict] = {}  # drafts waiting for Approve/Reject; lost on restart
 
 
 def _allowed(interaction: discord.Interaction) -> bool:
-    """If DISCORD_CHANNEL_ID is set, ignore commands from other channels."""
     channel = os.getenv("DISCORD_CHANNEL_ID", "").strip()
     return not channel or str(interaction.channel_id) == channel
 
 
-class ApprovalView(discord.ui.View):
-    """Approve / Reject buttons shown under a new (or cached-but-no-PDF) draft."""
+async def _deny_channel(interaction: discord.Interaction) -> bool:
+    if _allowed(interaction):
+        return False
+    await interaction.response.send_message("CVForge is not enabled in this channel.", ephemeral=True)
+    return True
 
+
+async def _profile_autocomplete(
+    interaction: discord.Interaction, current: str
+) -> list[app_commands.Choice[str]]:
+    needle = (current or "").lower()
+    choices = []
+    for profile in list_profiles():
+        label = f"{profile.name} ({profile.id})"
+        if needle and needle not in label.lower() and needle not in profile.id:
+            continue
+        choices.append(app_commands.Choice(name=label[:100], value=profile.id))
+        if len(choices) >= 25:
+            break
+    return choices
+
+
+def _draft_files(paths: dict) -> list[discord.File]:
+    files = [discord.File(paths["md"])]
+    if paths["report"].is_file():
+        files.append(discord.File(paths["report"]))
+    if paths["pdf"].is_file():
+        files.append(discord.File(paths["pdf"]))
+    return files
+
+
+def _draft_message(mention: str, person_name: str, item: dict) -> tuple[str, bool]:
+    paths = item["paths"]
+    cached = bool(item.get("cached"))
+    pdf_ready = paths["pdf"].is_file()
+    who = f"{person_name} · {item['company']} · {item['role']}"
+    if cached:
+        header = (
+            f"{mention} **Already on file — {who}**\n"
+            f"Reusing the saved CV in `{paths['folder']}` (not regenerated).\n\n```markdown\n"
+        )
+        footer = (
+            "```\nGap report and PDF attached. "
+            "To force a new draft, remove that folder under `outputs/` and run `/cvforge` again."
+            if pdf_ready
+            else "```\nGap report attached. **Approve** to export PDF, or remove the folder to regenerate."
+        )
+    else:
+        header = (
+            f"{mention} **Tailored CV — {who}**\n"
+            f"Saved under `{paths['folder']}`\n\n```markdown\n"
+        )
+        footer = "```\nGap report attached. **Approve** to export PDF here, or **Reject** to discard."
+    body = item["markdown"]
+    max_body = _DISCORD_MSG_LIMIT - len(header) - len(footer) - 40
+    if len(body) > max_body:
+        body = body[: max(0, max_body)] + "\n\n… _(continued in attached cv.md)_"
+    show_buttons = not (cached and pdf_ready)
+    return header + body + footer, show_buttons
+
+
+class ApprovalView(discord.ui.View):
     def __init__(self, key: str):
-        super().__init__(timeout=86400)  # buttons expire after 24 hours
+        super().__init__(timeout=86400)
         self.key = key
 
     @discord.ui.button(label="Approve and export PDF", style=discord.ButtonStyle.success)
     async def approve(self, interaction: discord.Interaction, button: discord.ui.Button):
         item = pending.pop(self.key, None)
         if not item:
-            await interaction.response.send_message("This draft has expired. Submit the JD link or file again.", ephemeral=True)
+            await interaction.response.send_message(
+                "This draft has expired. Submit the JD link or file again.", ephemeral=True
+            )
             return
         try:
             export_pdf(item["markdown"], item["pdf"])
@@ -50,27 +112,79 @@ class ApprovalView(discord.ui.View):
                 files=[discord.File(item["pdf"]), discord.File(item["md"])],
             )
         except Exception as exc:
-            pending[self.key] = item  # keep the draft so Approve can be retried
+            pending[self.key] = item
             await interaction.response.send_message(f"PDF export failed: {exc}", ephemeral=True)
 
     @discord.ui.button(label="Request changes / reject", style=discord.ButtonStyle.secondary)
     async def reject(self, interaction: discord.Interaction, button: discord.ui.Button):
         pending.pop(self.key, None)
-        await interaction.response.send_message("Draft rejected. Submit the JD link or file again with your requested changes.", ephemeral=True)
+        await interaction.response.send_message(
+            "Draft rejected. Submit the JD link or file again with your requested changes.",
+            ephemeral=True,
+        )
 
 
-@tree.command(name="cvforge", description="Draft a tailored CV from a JD link and/or an uploaded file")
+@tree.command(name="profiles", description="List person profiles available for CV tailoring")
+async def profiles_cmd(interaction: discord.Interaction):
+    if await _deny_channel(interaction):
+        return
+    rows = list_profiles()
+    if not rows:
+        await interaction.response.send_message(
+            "No profiles yet. Use `/profile-create` with a person's name.",
+            ephemeral=True,
+        )
+        return
+    lines = [f"• **{p.name}** (`{p.id}`)" for p in rows]
+    await interaction.response.send_message("Profiles:\n" + "\n".join(lines), ephemeral=True)
+
+
+@tree.command(name="profile-create", description="Create a profile for one person")
 @app_commands.describe(
+    name="Person's display name",
+    cv_file="Optional: that person's CV (.md, .txt, .pdf, .docx)",
+)
+async def profile_create(
+    interaction: discord.Interaction,
+    name: str,
+    cv_file: discord.Attachment | None = None,
+):
+    if await _deny_channel(interaction):
+        return
+    cv_text = None
+    if cv_file:
+        loaded = load_jd_file(cv_file.filename or "cv.txt", await cv_file.read())
+        if loaded.get("error"):
+            await interaction.response.send_message(f"Could not read CV file: {loaded['error']}", ephemeral=True)
+            return
+        cv_text = loaded["markdown"]
+    try:
+        profile = create_profile(name, cv_text=cv_text)
+    except (ValueError, FileExistsError) as exc:
+        await interaction.response.send_message(str(exc), ephemeral=True)
+        return
+    await interaction.response.send_message(
+        f"Created profile **{profile.name}** (`{profile.id}`).\n"
+        f"Facts file: `{profile.cv_path}`\n"
+        "Fill in that person's real experience, then run `/cvforge` with this profile.",
+        ephemeral=True,
+    )
+
+
+@tree.command(name="cvforge", description="Draft a tailored CV for a profile from a JD link and/or file")
+@app_commands.describe(
+    profile="Person profile to tailor (optional if only one profile exists)",
     urls="Optional: one or more JD URLs, separated by spaces",
     jd_file="Optional: JD as PDF, DOCX, TXT, or Markdown",
 )
+@app_commands.autocomplete(profile=_profile_autocomplete)
 async def cvforge(
     interaction: discord.Interaction,
+    profile: str | None = None,
     urls: str | None = None,
     jd_file: discord.Attachment | None = None,
 ):
-    if not _allowed(interaction):
-        await interaction.response.send_message("CVForge is not enabled in this channel.", ephemeral=True)
+    if await _deny_channel(interaction):
         return
     url_list = re.findall(r"https?://\S+", urls or "")
     jd_files: list[dict] = []
@@ -82,90 +196,40 @@ async def cvforge(
             ephemeral=True,
         )
         return
-    cv_path = Path(os.getenv("MASTER_CV_PATH", "master_cv.md"))
-    if not cv_path.is_file():
-        await interaction.response.send_message(f"Master CV not found: `{cv_path}`", ephemeral=True)
+    try:
+        person = resolve_profile(profile)
+    except (FileNotFoundError, ValueError) as exc:
+        await interaction.response.send_message(str(exc), ephemeral=True)
         return
-    # Discord requires a reply within a few seconds; defer while scrape/LLM runs.
+
     await interaction.response.defer(thinking=True)
     try:
-        out_root = Path(os.getenv("OUTPUT_DIR", "outputs"))
-        out_root.mkdir(parents=True, exist_ok=True)
         mention = interaction.user.mention
-
-        # Fast path: every URL already has a saved folder (matched via gaps.json jd.url).
-        # File uploads skip this path because there is no stable URL until parse.
-        cached = None
-        if url_list and not jd_files:
-            cached = cached_outputs_for_urls(out_root, url_list)
-
-        if cached is not None:
-            outputs = cached
-        else:
-            payload: dict = {
-                "urls": url_list,
-                "cv": cv_path.read_text(encoding="utf-8"),
-                "output_dir": str(out_root),
-            }
-            if jd_files:
-                payload["jd_files"] = jd_files
-            result = await build_graph().ainvoke(payload)
-            outputs = result["outputs"]
-
-        for item in outputs:
-            from_cache = bool(item.get("cached"))
-            if from_cache:
-                paths = output_paths(out_root, item["company"], item["role"])
-            else:
-                paths = write_draft_outputs(out_root, item)
-            key = f"{interaction.id}:{paths['folder'].name}"
+        results = await run_for_profile(person, urls=url_list, jd_files=jd_files)
+        for item in results:
+            paths = item["paths"]
+            key = f"{interaction.id}:{person.id}:{paths['folder'].name}"
             pending[key] = {
                 "markdown": item["markdown"],
                 "pdf": paths["pdf"],
                 "md": paths["md"],
-                "report": paths["report"],
                 "folder": paths["folder"],
                 "mention": mention,
             }
-            if from_cache:
-                header = (
-                    f"{mention} **Already on file — {item['company']} · {item['role']}**\n"
-                    f"Reusing your saved CV in `{paths['folder']}` (not regenerated).\n\n```markdown\n"
-                )
-            else:
-                header = (
-                    f"{mention} **Tailored CV — {item['company']} · {item['role']}**\n"
-                    f"Saved under `{paths['folder']}`\n\n```markdown\n"
-                )
-            pdf_ready = paths["pdf"].is_file()
-            if from_cache and pdf_ready:
-                footer = (
-                    "```\nGap report and PDF attached. "
-                    "To force a new draft, remove that folder under `outputs/` and run `/cvforge` again."
-                )
-            elif from_cache:
-                footer = "```\nGap report attached. **Approve** to export PDF, or remove the folder to regenerate."
-            else:
-                footer = "```\nGap report attached. **Approve** to export PDF here, or **Reject** to discard."
-            body = item["markdown"]
-            max_body = _DISCORD_MSG_LIMIT - len(header) - len(footer) - 40
-            if len(body) > max_body:
-                body = body[: max(0, max_body)] + "\n\n… _(continued in attached cv.md)_"
-            files = [discord.File(paths["md"])]
-            if paths["report"].is_file():
-                files.append(discord.File(paths["report"]))
-            if pdf_ready:
-                files.append(discord.File(paths["pdf"]))
-            # Cached + PDF already exists: attachments only, no Approve button.
-            view = None if (from_cache and pdf_ready) else ApprovalView(key)
-            await interaction.followup.send(header + body + footer, files=files, view=view)
+            text, show_buttons = _draft_message(mention, person.name, item)
+            await interaction.followup.send(
+                text,
+                files=_draft_files(paths),
+                view=ApprovalView(key) if show_buttons else None,
+            )
     except Exception as exc:
         await interaction.followup.send(f"CVForge could not complete this request: `{type(exc).__name__}: {exc}`")
 
 
 @client.event
 async def on_ready():
-    await tree.sync()  # register /cvforge with Discord
+    ensure_profiles()
+    await tree.sync()
     print(f"CVForge connected as {client.user}")
 
 

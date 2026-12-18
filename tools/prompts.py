@@ -9,40 +9,20 @@ _SKILLS_DIR = Path("skills")
 _FRONTMATTER = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n", re.DOTALL)
 
 
-def load_cv_guidelines() -> str:
-    """Read local cv_guidelines.md (gitignored). Empty string if the file is missing."""
-    path = Path("cv_guidelines.md")
-    return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
-
-
-def _load_skill_file(name: str) -> tuple[dict[str, str], str]:
-    """Return (frontmatter dict, prompt body) for skills/<name>.md."""
-    path = _SKILLS_DIR / f"{name}.md"
-    if not path.is_file():
-        return {}, ""
-    text = path.read_text(encoding="utf-8")
-    meta: dict[str, str] = {}
-    body = text.strip()
-    match = _FRONTMATTER.match(text)
-    if match:
-        for line in match.group(1).splitlines():
-            if ":" in line:
-                key, value = line.split(":", 1)
-                meta[key.strip()] = value.strip()
-        body = text[match.end() :].strip()
-    return meta, body
-
-
-def skill_metadata(name: str) -> dict[str, str]:
-    """Human-oriented notes from skill frontmatter (not sent to the LLM)."""
-    meta, _ = _load_skill_file(name)
-    return meta
+def load_cv_guidelines(path: str | Path | None = None) -> str:
+    """Read guidelines from a profile path, or the legacy root cv_guidelines.md."""
+    guide = Path(path) if path else Path("cv_guidelines.md")
+    return guide.read_text(encoding="utf-8").strip() if guide.is_file() else ""
 
 
 def skill_prompt_body(name: str) -> str:
-    """Prompt text only (frontmatter stripped)."""
-    _, body = _load_skill_file(name)
-    return body
+    """Prompt text only (YAML frontmatter stripped)."""
+    path = _SKILLS_DIR / f"{name}.md"
+    if not path.is_file():
+        return ""
+    text = path.read_text(encoding="utf-8")
+    match = _FRONTMATTER.match(text)
+    return text[match.end() :].strip() if match else text.strip()
 
 
 def render_skill(name: str, **placeholders: str) -> str:

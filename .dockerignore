@@ -9,7 +9,13 @@ __pycache__
 master_cv.md
 cv_guidelines.md
 mycv/
+profiles/
+profiles/**
 outputs/
+outputs/**
+*.pdf
+*.docx
+*.pages
 .DS_Store
 .dockerignore
 docker-compose.yml

@@ -1,5 +1,5 @@
 ---
-used_for: LangGraph `tailor` node — LLM system prompt to match JD requirements to the master CV and produce `matches` + CV `markdown` (`agent.tailor` → `tools/llm.chat_json`).
+used_for: LangGraph `tailor` node — LLM prompt to match JD requirements to the master CV and produce `matches` + CV `markdown` (`agent.tailor` → `tools/llm.chat_json` + this file).
 graph_node: tailor
 ---
 

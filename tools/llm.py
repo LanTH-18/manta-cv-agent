@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from functools import lru_cache
 
 from openai import OpenAI
 
@@ -32,12 +33,13 @@ def require_llm_config() -> None:
         )
 
 
+@lru_cache(maxsize=1)
 def openai_compat_client() -> OpenAI:
     require_llm_config()
     kwargs: dict = {"api_key": llm_api_key()}
     base = llm_base_url()
     if base:
-        kwargs["base_url"] = base  # required for other non-OpenAI hosts
+        kwargs["base_url"] = base
     return OpenAI(**kwargs)
 
 
@@ -61,9 +63,8 @@ def extract_json_object(text: str) -> dict:
 def chat_json(system_prompt: str) -> dict:
     """Chat completion that must yield one JSON object.
 
-    Some providers (reasoning models) ignore JSON mode or wrap the
-    answer in markdown. We try JSON mode first, then a plain completion,
-    and extract the object from whatever text comes back.
+    Tries JSON mode first, then a plain completion. Extracts JSON from messy
+    provider output when needed (common with MaaS / reasoning models).
     """
     from tools.prompts import json_reply_suffix
 
@@ -80,7 +81,7 @@ def chat_json(system_prompt: str) -> dict:
             response = client.chat.completions.create(**kwargs)
         except Exception as exc:
             if attempt == 0:
-                continue  # JSON mode unsupported → retry without it
+                continue
             raise RuntimeError(f"LLM request failed: {type(exc).__name__}: {exc}") from exc
         last_text = response.choices[0].message.content or ""
         try:
