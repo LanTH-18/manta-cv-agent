@@ -2,6 +2,10 @@
 
 LangGraph-powered agent that scrapes job description URLs, tailors your master CV to each role with explicit requirement matching, and optionally exports approved drafts to PDF. A Discord bot provides the same workflow with human-in-the-loop approval.
 
+**What lives on `main` (GitHub):** application code, HTML template, `master_cv.example.md`, and docs.
+
+**What stays local (never commit):** your real `master_cv.md`, raw files in `mycv/`, and generated `outputs/`. Clone the product, then add your own data on your machine.
+
 ## Quick start
 
 ```bash
@@ -9,24 +13,23 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-# Set OPENAI_API_KEY in .env
+cp master_cv.example.md master_cv.md
+# Set OPENAI_API_KEY in .env; fill in master_cv.md with your facts
 ```
 
-### Build your `master_cv.md` (local, not in Git)
+### Your `master_cv.md` (local only)
 
-The agent uses **`master_cv.md` as the only source of candidate facts**. Your raw resumes stay on your machine:
+The agent reads **`master_cv.md`** as the sole source of candidate facts. That file is **gitignored** so your career data never ships with the product on GitHub.
 
-1. Create a **`mycv/`** folder in the project root (it is in `.gitignore` and will not be pushed to GitHub).
-2. Drop in every version you have (e.g. `.docx`, `.pages`, `.pdf`, older Markdown exports). Use any filenames.
-3. Turn that material into one consolidated **`master_cv.md`** at the repo root:
-   - **By hand (recommended):** Merge roles, dates, metrics, and certifications into a single Markdown file. Remove duplicates; keep one definitive timeline. Do not invent facts—only include what appears in your sources.
+1. **`cp master_cv.example.md master_cv.md`** — start from the committed template.
+2. Optional: create **`mycv/`** and add raw resumes (`.docx`, `.pages`, `.pdf`, etc.). Also gitignored.
+3. Consolidate everything into **`master_cv.md`** at the repo root:
+   - **By hand (recommended):** One timeline, no duplicate roles; only facts from your sources.
    - **From Word on macOS:**  
-     `textutil -convert txt -stdout mycv/YourResume.docx`  
-     Copy the text into `master_cv.md` and clean up headings/lists.
-   - **With an editor or AI:** Paste extracted text from all files and ask for a structured master CV; then verify every line against your originals.
-4. Commit **`master_cv.md` only if you want a private fork**—the public template ships a placeholder. For a shared GitHub repo, keep your filled-in `master_cv.md` local or use a private remote.
+     `textutil -convert txt -stdout mycv/YourResume.docx`
+   - **With an editor or AI:** Structure and merge, then verify every line against your originals.
 
-Suggested `master_cv.md` sections: contact, summary, skills/capabilities, experience (company, title, dates, bullets), education, certifications, languages.
+Do **not** commit `master_cv.md`, `mycv/`, or `outputs/` — they are your private workspace on top of the core repo.
 
 Then run:
 

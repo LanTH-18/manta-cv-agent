@@ -12,8 +12,7 @@ dist/
 .postmortems/
 .DS_Store
 
-# Private resume sources (DOCX, Pages, PDFs) — never commit
+# Your usage (keep on disk only — not part of the product on `main`)
+master_cv.md
 mycv/
-
-# Generated tailored CVs and gap reports
 outputs/
