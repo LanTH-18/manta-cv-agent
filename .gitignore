@@ -1,7 +1,8 @@
-# Secrets: OPENAI_API_KEY, DISCORD_BOT_TOKEN, etc.
+# Secrets
 .env
 .env.*
 !.env.example
+
 .venv/
 __pycache__/
 *.py[cod]
@@ -10,10 +11,10 @@ __pycache__/
 .ruff_cache/
 dist/
 *.egg-info/
-.postmortems/
 .DS_Store
 
-# Your usage (keep on disk only — not part of the product on `main`)
+# Personal data — local only
 master_cv.md
+cv_guidelines.md
 mycv/
 outputs/

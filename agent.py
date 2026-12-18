@@ -1,10 +1,12 @@
-import json
-import os
 from langgraph.graph import END, StateGraph
-from openai import OpenAI
 from typing_extensions import TypedDict
 from schemas import CVOutput, MatchReport, ParsedJD, RequirementMatch
+from pathlib import Path
+
 from tools.jd_loader import load_jd_file
+from tools.llm import chat_json
+from tools.output_layout import try_load_existing
+from tools.prompts import load_cv_guidelines, with_skill
 from tools.scraper import scrape_jd
 
 
@@ -12,15 +14,10 @@ class State(TypedDict, total=False):
     urls: list[str]
     jd_files: list[dict]  # items: {"name", "bytes"}
     cv: str
+    guidelines: str  # optional override; default from cv_guidelines.md
+    output_dir: str  # defaults to outputs; used to skip re-tailoring when draft exists
     jds: list[dict]
     outputs: list[dict]
-
-
-def _json(prompt: str) -> dict:
-    client = OpenAI()
-    response = client.chat.completions.create(model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-        response_format={"type": "json_object"}, messages=[{"role": "system", "content": prompt}])
-    return json.loads(response.choices[0].message.content or "{}")
 
 
 async def scrape(state: State):
@@ -38,16 +35,60 @@ def parse(state: State):
     for page in state["jds"]:
         if page["error"]:
             raise RuntimeError(f"Could not scrape {page['url']}: {page['error']}")
-        data = _json("Extract company, role, short summary, and explicit job requirements from this page. Return JSON with company, role, summary, requirements (array). Do not infer missing facts.\n\n" + page["markdown"])
+        data = chat_json(
+            with_skill(
+                "parse",
+                "Extract company, role, short summary, and explicit job requirements from this page. "
+                "JSON keys: company, role, summary, requirements (array of strings). Do not infer missing facts.\n\n"
+                + page["markdown"],
+            )
+        )
         jds.append({**data, "url": page["url"]})
     return {"jds": jds}
 
 
 def tailor(state: State):
     outputs = []
+    out_root = Path(state.get("output_dir") or "outputs")
+    guidelines = (state.get("guidelines") or load_cv_guidelines()).strip()
+    guidelines_block = ""
+    if guidelines:
+        guidelines_block = (
+            "\n\nCV GENERATION GUIDELINES (follow for style and structure; "
+            "never override fact-grounding or add unsupported claims):\n"
+            + guidelines
+            + "\n"
+        )
     for raw in state["jds"]:
         jd = ParsedJD.model_validate(raw)
-        data = _json("Compare job requirements only to the supplied CV source. Return JSON: matches [{requirement,evidence[],status matched|partial|gap}], markdown. Evidence must quote or faithfully paraphrase source facts; never invent facts, dates, metrics, employers, or skills. Include only supported facts in CV.\nJD:\n" + jd.model_dump_json() + "\nSOURCE CV:\n" + state["cv"])
+        existing = try_load_existing(out_root, jd.company, jd.role)
+        if existing:
+            outputs.append(
+                CVOutput(
+                    company=jd.company,
+                    role=jd.role,
+                    markdown=existing["markdown"],
+                    gap_report=MatchReport.model_validate(existing["gap_report"]),
+                ).model_dump(mode="json")
+                | {"cached": True}
+            )
+            continue
+        data = chat_json(
+            with_skill(
+                "tailor",
+                "Compare job requirements only to the supplied CV source. "
+                'JSON keys: "matches" (array of {requirement, evidence (string array), status: matched|partial|gap}) '
+                'and "markdown" (string: tailored CV in Markdown). '
+                "Evidence must quote or faithfully paraphrase source facts; never invent facts, dates, metrics, employers, or skills. "
+                "The markdown CV must fit on at most 2 A4 pages using a tight dense format "
+                "(compact summary, one-line skills, short single-line bullets); shorten or drop lower-priority detail if needed."
+                + guidelines_block
+                + "\nJD:\n"
+                + jd.model_dump_json()
+                + "\nSOURCE CV:\n"
+                + state["cv"],
+            )
+        )
         report = MatchReport(jd=jd, matches=[RequirementMatch.model_validate(m) for m in data.get("matches", [])])
         outputs.append(CVOutput(company=jd.company, role=jd.role, markdown=data.get("markdown", ""), gap_report=report).model_dump(mode="json"))
     return {"outputs": outputs}

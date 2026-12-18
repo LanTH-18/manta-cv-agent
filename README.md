@@ -1,90 +1,78 @@
 # Manta CV Agent
 
-LangGraph-powered agent that scrapes job description URLs, tailors your master CV to each role with explicit requirement matching, and optionally exports approved drafts to PDF. A Discord bot provides the same workflow with human-in-the-loop approval.
+Tailors your CV to a job description. Facts come from your local files; the model must not invent experience.
 
-**What lives on `main` (GitHub):** application code, HTML template, `master_cv.example.md`, and docs.
+## Security
 
-**What stays local (never commit):** **`.env`** (including `OPENAI_API_KEY` and `DISCORD_BOT_TOKEN`), your real `master_cv.md`, raw files in `mycv/`, and generated `outputs/`. Clone the product, then add your own secrets and data on your machine.
+Keep these **only on your machine** (gitignored, not copied into the Docker image):
 
-### API keys and secrets
+| Local file | Purpose |
+|------------|---------|
+| `.env` | API key, Discord token |
+| `master_cv.md` | Your career facts and skills |
+| `cv_guidelines.md` | Tone and structure |
+| `mycv/` | Raw resume files |
+| `outputs/` | Generated CVs |
 
-| Secret | Where it lives |
-|--------|----------------|
-| `OPENAI_API_KEY` | **Only** in `.env` on your machine (gitignored) |
-| `DISCORD_BOT_TOKEN` | Same — `.env` only |
+- Copy `.env.example` → `.env` and paste secrets into **`.env` only**.
+- Never put real keys in `.env.example`, code, or GitHub.
+- Docker reads `.env` at runtime; it is not baked into the image.
 
-- Copy **`cp .env.example .env`** and paste keys into **`.env`**. Never put real keys in `.env.example`, code, or commits.
-- The app loads secrets via `python-dotenv` from `.env` when you run the CLI or Discord bot.
-- Git is configured to ignore `.env`; only the empty template **`.env.example`** is tracked on GitHub.
-
-## Quick start
+## Local files
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
 cp .env.example .env
 cp master_cv.example.md master_cv.md
-# Set OPENAI_API_KEY in .env; fill in master_cv.md with your facts
+cp cv_guidelines.example.md cv_guidelines.md
 ```
 
-### Your `master_cv.md` (local only)
+Edit those files. Put old resumes in `mycv/` if you want; the agent does not upload that folder.
 
-The agent reads **`master_cv.md`** as the sole source of candidate facts. That file is **gitignored** so your career data never ships with the product on GitHub.
+## Agent skills (prompt engineering)
 
-1. **`cp master_cv.example.md master_cv.md`** — start from the committed template.
-2. Optional: create **`mycv/`** and add raw resumes (`.docx`, `.pages`, `.pdf`, etc.). Also gitignored.
-3. Consolidate everything into **`master_cv.md`** at the repo root:
-   - **By hand (recommended):** One timeline, no duplicate roles; only facts from your sources.
-   - **From Word on macOS:**  
-     `textutil -convert txt -stdout mycv/YourResume.docx`
-   - **With an editor or AI:** Structure and merge, then verify every line against your originals.
+`skills/` holds instructions for each graph step. The agent loads them automatically:
 
-Do **not** commit `master_cv.md`, `mycv/`, or `outputs/` — they are your private workspace on top of the core repo.
+| File | Graph state |
+|------|-------------|
+| `skills/scrape.md` | Load JD from URL or file |
+| `skills/parse.md` | Extract JD facts |
+| `skills/tailor.md` | Match CV and write the draft |
 
-Then run:
+Edit a skill file to change how that step behaves. After edits: `docker compose up -d --build`.
+
+## Run with Docker Desktop
 
 ```bash
-python cli.py --urls "https://example.com/job-posting"
+docker compose up --build -d
+docker compose logs -f
 ```
 
-Outputs land under `outputs/<company-role>/` as `cv.md`, `gaps.json`, and `cv.pdf` (after approval). The Discord bot posts your tailored CV in the channel (with `@you`) and attaches the same files.
+Stop: `docker compose down`
 
-## Discord bot
+After you edit `.env`, `master_cv.md`, or `cv_guidelines.md`:
 
 ```bash
-export DISCORD_BOT_TOKEN=...
-python discord_bot.py
+docker compose up -d --force-recreate
 ```
 
-Slash command **`/cvforge`** — provide **at least one** of:
+## Discord
 
-| Input | How |
-|--------|-----|
-| JD link | `urls`: one or more `https://…` job posting URLs (space-separated) |
-| JD file | `jd_file`: attachment (`.pdf`, `.docx`, `.md`, `.txt`) |
-
-You can combine URLs and a file in the same command. The bot returns a Markdown draft and gap report, then **Approve** to export PDF or **Reject** to discard.
+1. Create a bot in the [Developer Portal](https://discord.com/developers/applications).
+2. Invite it with scopes `bot` and `applications.commands`.
+3. Put `DISCORD_BOT_TOKEN` and optional `DISCORD_CHANNEL_ID` in `.env`.
+4. In your channel: `/cvforge` with a JD **URL** and/or a JD **file**.
+5. Review the draft, then **Approve** (PDF) or **Reject**.
 
 ## Environment
 
 | Variable | Purpose |
 |----------|---------|
-| `OPENAI_API_KEY` | Required for parsing and tailoring |
-| `OPENAI_MODEL` | Default `gpt-4o-mini` |
+| `LLM_API_KEY` | OpenAI-compatible key (e.g. Huawei Cloud MaaS) |
+| `LLM_BASE_URL` | Provider endpoint, if not OpenAI |
+| `LLM_MODEL` | Model name |
 | `DISCORD_BOT_TOKEN` | Discord bot |
-| `DISCORD_CHANNEL_ID` | Optional channel restriction |
-| `MASTER_CV_PATH` | Path to master CV (default `master_cv.md`) |
-
-## Repository workflow
-
-`main` is updated **only by the repository owner** (merge via pull request). Do not push directly to `main` from automation or shared environments.
-
-1. Branch from `main`, commit, and push your branch.  
-2. Open a pull request on GitHub.  
-3. The owner reviews and merges when ready.
-
-Local owner workflow: after merge, `git pull origin main` on your machine.
+| `DISCORD_CHANNEL_ID` | Optional: lock the bot to one channel |
+| `OUTPUT_DIR` | Default `outputs` |
 
 ## License
 

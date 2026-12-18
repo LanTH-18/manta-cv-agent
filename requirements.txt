@@ -4,6 +4,7 @@ python-dotenv>=1.0
 openai>=1.30
 langgraph>=0.2
 crawl4ai>=0.3
+playwright>=1.40
 weasyprint>=62
 markdown>=3.6
 discord.py>=2.4

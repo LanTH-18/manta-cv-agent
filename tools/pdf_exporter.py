@@ -2,9 +2,27 @@ from pathlib import Path
 import markdown
 from weasyprint import HTML
 
+MAX_PAGES = 2
 
-def export_pdf(markdown_text: str, destination: str | Path, template: str | Path) -> None:
+CV_HTML_SHELL = """<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
+@page { size: A4; margin: 12mm 14mm; }
+body { font: 9.5pt/1.25 Arial, sans-serif; color: #171717; }
+h1 { font-size: 18pt; margin: 0 0 2pt; line-height: 1.15; }
+h2 { font-size: 10.5pt; border-bottom: 1px solid #bbb; padding-bottom: 1pt; margin: 8pt 0 3pt; }
+h3 { font-size: 9.5pt; margin: 5pt 0 1pt; font-weight: bold; }
+p { margin: 1pt 0 3pt; }
+ul { margin: 1pt 0 3pt; padding-left: 14pt; }
+li { margin: 0 0 1pt; }
+a { color: inherit; text-decoration: none; }
+strong { font-weight: 600; }
+</style></head><body>{{ content }}</body></html>"""
+
+
+def export_pdf(markdown_text: str, destination: str | Path) -> None:
     body = markdown.markdown(markdown_text, extensions=["tables"])
-    template_text = Path(template).read_text(encoding="utf-8")
-    html = template_text.replace("{{ content }}", body)
-    HTML(string=html, base_url=str(Path(template).resolve().parent)).write_pdf(str(destination))
+    html = CV_HTML_SHELL.replace("{{ content }}", body)
+    document = HTML(string=html).render()
+    pages = len(document.pages)
+    if pages > MAX_PAGES:
+        raise ValueError(f"CV is {pages} pages; maximum is {MAX_PAGES}. Shorten the draft and export again.")
+    document.write_pdf(str(destination))
