@@ -14,8 +14,8 @@ One paragraph: years of experience, domain, platforms, and what you are known fo
 
 ## Core skills
 
-- Skill or theme 1  
-- Skill or theme 2  
+- Skill or theme 1
+- Skill or theme 2
 
 ---
 

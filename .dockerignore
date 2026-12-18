@@ -1,0 +1,15 @@
+.git
+.github
+.venv
+__pycache__
+.pytest_cache
+.env
+.env.*
+!.env.example
+master_cv.md
+cv_guidelines.md
+mycv/
+outputs/
+.DS_Store
+.dockerignore
+docker-compose.yml

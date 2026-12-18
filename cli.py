@@ -14,8 +14,12 @@ def main(urls: list[str] = typer.Option(..., "--urls", help="One or more JD URLs
          cv: Path = typer.Option(Path("master_cv.md"), "--cv", exists=True, readable=True),
          output_dir: Path = typer.Option(Path("outputs"), "--output-dir")):
     load_dotenv()
-    if not __import__("os").getenv("OPENAI_API_KEY"):
-        raise typer.BadParameter("Set OPENAI_API_KEY in your environment or .env")
+    from tools.llm import require_llm_config
+
+    try:
+        require_llm_config()
+    except RuntimeError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     result = asyncio.run(build_graph().ainvoke({"urls": urls, "cv": cv.read_text(encoding="utf-8")}))
     output_dir.mkdir(parents=True, exist_ok=True)
     for item in result["outputs"]:

@@ -1,0 +1,28 @@
+services:
+  bot:
+    build: .
+    image: manta-cv-agent:local
+    container_name: manta-cv-agent
+    env_file:
+      - .env
+    volumes:
+      - ./master_cv.md:/app/master_cv.md:ro
+      - ./cv_guidelines.md:/app/cv_guidelines.md:ro
+      - ./skills:/app/skills:ro
+      - ./outputs:/app/outputs
+    restart: unless-stopped
+
+  cli:
+    profiles:
+      - cli
+    build: .
+    image: manta-cv-agent:local
+    env_file:
+      - .env
+    volumes:
+      - ./master_cv.md:/app/master_cv.md:ro
+      - ./cv_guidelines.md:/app/cv_guidelines.md:ro
+      - ./skills:/app/skills:ro
+      - ./outputs:/app/outputs
+    entrypoint: ["python", "cli.py"]
+    command: ["--help"]
