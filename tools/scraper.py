@@ -1,8 +1,8 @@
-import asyncio
+"""Fetch a public JD URL as markdown via crawl4ai (Playwright/Chromium under the hood)."""
 
 
 async def scrape_jd(url: str) -> dict:
-    """Fetch a JD as clean Markdown; retain URL and error details on failure."""
+    """Always return {url, markdown, error} so the scrape node can treat pages the same way."""
     try:
         from crawl4ai import AsyncWebCrawler
 
@@ -15,7 +15,3 @@ async def scrape_jd(url: str) -> dict:
         return {"url": url, "markdown": str(content), "error": None}
     except Exception as exc:
         return {"url": url, "markdown": "", "error": f"{type(exc).__name__}: {exc}"}
-
-
-def scrape_jd_sync(url: str) -> dict:
-    return asyncio.run(scrape_jd(url))

@@ -1,9 +1,11 @@
+"""Render tailored CV markdown to a PDF. Called after you Approve a draft."""
 from pathlib import Path
 import markdown
 from weasyprint import HTML
 
-MAX_PAGES = 2
+MAX_PAGES = 2  # hard cap; export fails if the rendered PDF is longer
 
+# Layout used to live in templates/cv_template.html. Keep CSS tight so 2 pages fit.
 CV_HTML_SHELL = """<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
 @page { size: A4; margin: 12mm 14mm; }
 body { font: 9.5pt/1.25 Arial, sans-serif; color: #171717; }

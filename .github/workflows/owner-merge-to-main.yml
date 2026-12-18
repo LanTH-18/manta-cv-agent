@@ -1,0 +1,50 @@
+# When the repo owner pushes a feature branch, open (or reuse) a PR and merge it into main.
+# Other people's pushes are ignored. Pushes to main itself are ignored.
+name: Owner merge to main
+
+on:
+  push:
+    branches-ignore:
+      - main
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  merge-to-main:
+    # github.actor is the account that pushed. For this repo that is LanTH-18.
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Open or reuse a PR, then squash-merge into main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          git fetch origin main
+
+          # Nothing to do if this branch has no commits that main lacks.
+          if [ "$(git rev-list --count origin/main..HEAD)" = "0" ]; then
+            echo "Branch ${BRANCH} is already in main."
+            exit 0
+          fi
+
+          PR="$(gh pr list --head "${BRANCH}" --base main --state open --json number --jq '.[0].number // empty')"
+          if [ -z "${PR}" ]; then
+            gh pr create \
+              --base main \
+              --head "${BRANCH}" \
+              --title "Merge ${BRANCH} into main" \
+              --body "Opened automatically after a push by ${{ github.actor }}."
+            PR="$(gh pr list --head "${BRANCH}" --base main --state open --json number --jq '.[0].number')"
+          fi
+
+          echo "Merging PR #${PR} (${BRANCH} → main)"
+          gh pr merge "${PR}" --squash

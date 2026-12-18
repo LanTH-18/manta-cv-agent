@@ -2,31 +2,88 @@
 
 Tailors your CV to a job description. Facts come from your local files; the model must not invent experience.
 
+## How the code fits together
+
+```
+Discord /cvforge  or  python cli.py
+        │
+        ▼
+   pipeline.py  →  cache hit? reuse outputs/<profile>/<job>/
+        │ miss
+        ▼
+   agent.py  (LangGraph)
+        scrape  →  tools/scraper.py  or  tools/jd_loader.py
+        parse   →  tools/llm.chat_json  +  skills/parse.md
+        tailor  →  tools/llm.chat_json  +  skills/tailor.md  +  profiles/<id>/master_cv.md
+        │
+        ▼
+   outputs/<profile-id>/<company-role>/   cv.md   gaps.json   cv.pdf (after Approve)
+```
+
+| Path | Role |
+|------|------|
+| `pipeline.py` | Shared run used by CLI and Discord: cache, graph, write drafts. |
+| `agent.py` | LangGraph: scrape → parse → tailor. |
+| `discord_bot.py` | Slash commands, Approve/Reject PDF. |
+| `cli.py` | Same pipeline from the terminal. |
+| `schemas.py` | Pydantic shapes for parsed JD, matches, and CV output. |
+| `tools/llm.py` | OpenAI-compatible chat client for parse/tailor JSON steps. |
+| `tools/` | Prompts, scrape/load JD, profiles, output folders, PDF. |
+| `skills/` | Prompt text. YAML frontmatter is notes only; the body is sent to the model. |
+
+Read the comments at the top of each `.py` file for the step-by-step flow.
+
 ## Security
 
-Keep these **only on your machine** (gitignored, not copied into the Docker image):
+Personal data stays on **your host**. It is gitignored and never copied into the Docker image.
 
-| Local file | Purpose |
-|------------|---------|
+| Host path | Purpose |
+|-----------|---------|
 | `.env` | API key, Discord token |
-| `master_cv.md` | Your career facts and skills |
-| `cv_guidelines.md` | Tone and structure |
-| `mycv/` | Raw resume files |
+| `profiles/` | One folder per person |
 | `outputs/` | Generated CVs |
+| `mycv/` | Optional raw resumes |
+| `master_cv.md` / `cv_guidelines.md` | Legacy files; copied into the first profile if needed |
 
-- Copy `.env.example` → `.env` and paste secrets into **`.env` only**.
-- Never put real keys in `.env.example`, code, or GitHub.
-- Docker reads `.env` at runtime; it is not baked into the image.
+Guarantees:
+
+- The image contains code and `skills/` only.
+- Compose mounts `profiles/` and `outputs/` from the host (`MANTA_DATA_DIR`, default `.`).
+- The container root is **read-only**, so the bot cannot save CVs inside the container.
+- If those mounts are missing, the bot **refuses to start**.
+- Check anytime: `python cli.py privacy-check` or  
+  `docker compose run --rm --entrypoint python bot cli.py privacy-check`
+
+What still leaves the machine while a job runs (not stored by this app):
+
+- The LLM provider you set in `.env` receives the JD and that profile’s CV text.
+- Discord shows the draft in the channel you configured.
+
+Copy `.env.example` → `.env` and put secrets only in `.env`.
 
 ## Local files
 
 ```bash
 cp .env.example .env
-cp master_cv.example.md master_cv.md
-cp cv_guidelines.example.md cv_guidelines.md
+python cli.py create-profile --name "Your Name"
+# or keep a legacy master_cv.md; the bot copies it into profiles/ on first start
 ```
 
-Edit those files. Put old resumes in `mycv/` if you want; the agent does not upload that folder.
+Edit `profiles/<id>/master_cv.md` with that person's facts. Add more people with `create-profile` again.
+
+## Profiles
+
+Each profile is one person. Tailoring always uses **that person's** CV + the JD.
+
+```bash
+python cli.py profiles
+python cli.py create-profile --name "Jane Doe" --cv path/to/jane.md
+python cli.py --profile jane-doe --urls "https://example.com/job"
+```
+
+In Discord: `/profiles`, `/profile-create`, then `/cvforge` and choose **profile**.
+
+In this Cursor chat you can say: *customize profile `jane-doe` for this JD: …*
 
 ## Agent skills (prompt engineering)
 
@@ -53,7 +110,7 @@ docker compose logs -f
 
 Stop: `docker compose down`
 
-After you edit `.env`, `master_cv.md`, or `cv_guidelines.md`:
+After you edit `.env` or a file under `profiles/`:
 
 ```bash
 docker compose up -d --force-recreate
@@ -64,8 +121,9 @@ docker compose up -d --force-recreate
 1. Create a bot in the [Developer Portal](https://discord.com/developers/applications).
 2. Invite it with scopes `bot` and `applications.commands`.
 3. Put `DISCORD_BOT_TOKEN` and optional `DISCORD_CHANNEL_ID` in `.env`.
-4. In your channel: `/cvforge` with a JD **URL** and/or a JD **file**.
-5. Review the draft, then **Approve** (PDF) or **Reject**.
+4. `/profile-create` for each person, or `/profiles` to list them.
+5. `/cvforge` with **profile**, a JD **URL**, and/or a JD **file**.
+6. Review the draft, then **Approve** (PDF) or **Reject**.
 
 ## Environment
 
@@ -77,6 +135,13 @@ docker compose up -d --force-recreate
 | `DISCORD_BOT_TOKEN` | Discord bot |
 | `DISCORD_CHANNEL_ID` | Optional: lock the bot to one channel |
 | `OUTPUT_DIR` | Default `outputs` |
+| `DEFAULT_PROFILE` | Optional profile id when several exist and none is chosen |
+
+## Owner auto-merge
+
+If **you** (`LanTH-18`) push a branch other than `main`, GitHub Actions opens a pull request and squash-merges it into `main`. Pushes by anyone else are ignored.
+
+The workflow file must already be on the branch you push (commit `.github/workflows/owner-merge-to-main.yml` once).
 
 ## License
 

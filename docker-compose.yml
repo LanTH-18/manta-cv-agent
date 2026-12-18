@@ -1,28 +1,35 @@
+# Personal data stays on the host:
+#   ${MANTA_DATA_DIR}/profiles  and  ${MANTA_DATA_DIR}/outputs
+# The image contains code only. The container root is read-only.
+
+x-app: &app
+  build: .
+  image: manta-cv-agent:local
+  env_file:
+    - .env
+  environment:
+    HOME: /tmp
+    OUTPUT_DIR: /app/outputs
+  read_only: true
+  tmpfs:
+    - /tmp
+  shm_size: "1gb"
+  security_opt:
+    - no-new-privileges:true
+  volumes:
+    - ${MANTA_DATA_DIR:-.}/profiles:/app/profiles
+    - ${MANTA_DATA_DIR:-.}/outputs:/app/outputs
+    - ./skills:/app/skills:ro
+
 services:
   bot:
-    build: .
-    image: manta-cv-agent:local
+    <<: *app
     container_name: manta-cv-agent
-    env_file:
-      - .env
-    volumes:
-      - ./master_cv.md:/app/master_cv.md:ro
-      - ./cv_guidelines.md:/app/cv_guidelines.md:ro
-      - ./skills:/app/skills:ro
-      - ./outputs:/app/outputs
     restart: unless-stopped
 
   cli:
+    <<: *app
     profiles:
       - cli
-    build: .
-    image: manta-cv-agent:local
-    env_file:
-      - .env
-    volumes:
-      - ./master_cv.md:/app/master_cv.md:ro
-      - ./cv_guidelines.md:/app/cv_guidelines.md:ro
-      - ./skills:/app/skills:ro
-      - ./outputs:/app/outputs
     entrypoint: ["python", "cli.py"]
     command: ["--help"]

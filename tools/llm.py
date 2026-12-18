@@ -1,9 +1,14 @@
-"""OpenAI-compatible LLM client (OpenAI, Huawei Cloud MaaS, etc.)."""
+"""OpenAI-compatible LLM client (OpenAI, Huawei Cloud MaaS, etc.).
+
+Config comes from .env: LLM_API_KEY, LLM_BASE_URL, LLM_MODEL.
+Older OPENAI_* names still work as fallbacks.
+"""
 from __future__ import annotations
 
 import json
 import os
 import re
+from functools import lru_cache
 
 from openai import OpenAI
 
@@ -28,6 +33,7 @@ def require_llm_config() -> None:
         )
 
 
+@lru_cache(maxsize=1)
 def openai_compat_client() -> OpenAI:
     require_llm_config()
     kwargs: dict = {"api_key": llm_api_key()}
@@ -55,7 +61,11 @@ def extract_json_object(text: str) -> dict:
 
 
 def chat_json(system_prompt: str) -> dict:
-    """Chat completion that must yield one JSON object (MaaS / reasoning-model tolerant)."""
+    """Chat completion that must yield one JSON object.
+
+    Tries JSON mode first, then a plain completion. Extracts JSON from messy
+    provider output when needed (common with MaaS / reasoning models).
+    """
     from tools.prompts import json_reply_suffix
 
     client = openai_compat_client()

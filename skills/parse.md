@@ -1,5 +1,5 @@
 ---
-used_for: LangGraph `parse` node — LLM system prompt to extract company, role, summary, and requirements from scraped JD markdown (`agent.parse` → `tools/llm.chat_json`).
+used_for: LangGraph `parse` node — LLM prompt to extract company, role, summary, and requirements from scraped JD markdown (`agent.parse` → `tools/llm.chat_json` + this file).
 graph_node: parse
 ---
 

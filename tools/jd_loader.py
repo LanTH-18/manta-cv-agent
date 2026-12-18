@@ -1,4 +1,7 @@
-"""Load job description text from uploaded files (PDF, DOCX, plain text)."""
+"""Load job description text from uploaded files (PDF, DOCX, plain text).
+
+Returns the same dict shape as scrape_jd so the parse node can treat both the same.
+"""
 from __future__ import annotations
 
 import zipfile
@@ -10,6 +13,7 @@ _MAX_BYTES = 8 * 1024 * 1024  # 8 MiB
 
 
 def _docx_text(data: bytes) -> str:
+    """DOCX is a zip; paragraph text lives in word/document.xml."""
     with zipfile.ZipFile(BytesIO(data)) as zf:
         xml = zf.read("word/document.xml")
     root = ET.fromstring(xml)
