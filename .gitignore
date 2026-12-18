@@ -11,3 +11,9 @@ dist/
 *.egg-info/
 .postmortems/
 .DS_Store
+
+# Private resume sources (DOCX, Pages, PDFs) — never commit
+mycv/
+
+# Generated tailored CVs and gap reports
+outputs/
