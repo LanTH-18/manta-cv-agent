@@ -1,6 +1,7 @@
 # CV generation guidelines
 
 Edit **`cv_guidelines.md`** (copy from this file) to steer tone, structure, and emphasis.  
+At tailor time the agent injects this file via **`skills/guidelines.md`** (see `skills/README.md`).  
 The agent still must not invent facts—only reorganize and phrase what appears in **`master_cv.md`**.
 
 ## Tone and voice

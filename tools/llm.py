@@ -56,9 +56,11 @@ def extract_json_object(text: str) -> dict:
 
 def chat_json(system_prompt: str) -> dict:
     """Chat completion that must yield one JSON object (MaaS / reasoning-model tolerant)."""
+    from tools.prompts import json_reply_suffix
+
     client = openai_compat_client()
     model = llm_model()
-    prompt = system_prompt.rstrip() + "\n\nReply with one JSON object only. No markdown fences or text outside the JSON."
+    prompt = system_prompt.rstrip() + "\n\n" + json_reply_suffix().strip()
     messages = [{"role": "system", "content": prompt}]
     last_text = ""
     for attempt, use_json_mode in enumerate((True, False)):

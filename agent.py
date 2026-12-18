@@ -6,7 +6,7 @@ from pathlib import Path
 from tools.jd_loader import load_jd_file
 from tools.llm import chat_json
 from tools.output_layout import try_load_existing
-from tools.prompts import load_cv_guidelines, with_skill
+from tools.prompts import load_cv_guidelines, render_guidelines_block, render_skill
 from tools.scraper import scrape_jd
 
 
@@ -35,14 +35,7 @@ def parse(state: State):
     for page in state["jds"]:
         if page["error"]:
             raise RuntimeError(f"Could not scrape {page['url']}: {page['error']}")
-        data = chat_json(
-            with_skill(
-                "parse",
-                "Extract company, role, short summary, and explicit job requirements from this page. "
-                "JSON keys: company, role, summary, requirements (array of strings). Do not infer missing facts.\n\n"
-                + page["markdown"],
-            )
-        )
+        data = chat_json(render_skill("parse", jd_markdown=page["markdown"]))
         jds.append({**data, "url": page["url"]})
     return {"jds": jds}
 
@@ -50,15 +43,7 @@ def parse(state: State):
 def tailor(state: State):
     outputs = []
     out_root = Path(state.get("output_dir") or "outputs")
-    guidelines = (state.get("guidelines") or load_cv_guidelines()).strip()
-    guidelines_block = ""
-    if guidelines:
-        guidelines_block = (
-            "\n\nCV GENERATION GUIDELINES (follow for style and structure; "
-            "never override fact-grounding or add unsupported claims):\n"
-            + guidelines
-            + "\n"
-        )
+    guidelines_block = render_guidelines_block(state.get("guidelines") or load_cv_guidelines())
     for raw in state["jds"]:
         jd = ParsedJD.model_validate(raw)
         existing = try_load_existing(out_root, jd.company, jd.role)
@@ -74,19 +59,11 @@ def tailor(state: State):
             )
             continue
         data = chat_json(
-            with_skill(
+            render_skill(
                 "tailor",
-                "Compare job requirements only to the supplied CV source. "
-                'JSON keys: "matches" (array of {requirement, evidence (string array), status: matched|partial|gap}) '
-                'and "markdown" (string: tailored CV in Markdown). '
-                "Evidence must quote or faithfully paraphrase source facts; never invent facts, dates, metrics, employers, or skills. "
-                "The markdown CV must fit on at most 2 A4 pages using a tight dense format "
-                "(compact summary, one-line skills, short single-line bullets); shorten or drop lower-priority detail if needed."
-                + guidelines_block
-                + "\nJD:\n"
-                + jd.model_dump_json()
-                + "\nSOURCE CV:\n"
-                + state["cv"],
+                guidelines_block=("\n\n" + guidelines_block + "\n") if guidelines_block else "",
+                jd_json=jd.model_dump_json(),
+                cv=state["cv"],
             )
         )
         report = MatchReport(jd=jd, matches=[RequirementMatch.model_validate(m) for m in data.get("matches", [])])
