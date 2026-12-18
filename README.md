@@ -46,6 +46,15 @@ export DISCORD_BOT_TOKEN=...
 python discord_bot.py
 ```
 
+Slash command **`/cvforge`** — provide **at least one** of:
+
+| Input | How |
+|--------|-----|
+| JD link | `urls`: one or more `https://…` job posting URLs (space-separated) |
+| JD file | `jd_file`: attachment (`.pdf`, `.docx`, `.md`, `.txt`) |
+
+You can combine URLs and a file in the same command. The bot returns a Markdown draft and gap report, then **Approve** to export PDF or **Reject** to discard.
+
 ## Environment
 
 | Variable | Purpose |

@@ -33,7 +33,7 @@ class ApprovalView(discord.ui.View):
     async def approve(self, interaction: discord.Interaction, button: discord.ui.Button):
         item = pending.pop(self.key, None)
         if not item:
-            await interaction.response.send_message("This draft has expired. Submit the URLs again.", ephemeral=True)
+            await interaction.response.send_message("This draft has expired. Submit the JD link or file again.", ephemeral=True)
             return
         try:
             export_pdf(item["markdown"], item["pdf"], Path(__file__).parent / "templates/cv_template.html")
@@ -45,18 +45,31 @@ class ApprovalView(discord.ui.View):
     @discord.ui.button(label="Request changes / reject", style=discord.ButtonStyle.secondary)
     async def reject(self, interaction: discord.Interaction, button: discord.ui.Button):
         pending.pop(self.key, None)
-        await interaction.response.send_message("Draft rejected. Submit the URLs again with your requested changes.", ephemeral=True)
+        await interaction.response.send_message("Draft rejected. Submit the JD link or file again with your requested changes.", ephemeral=True)
 
 
-@tree.command(name="cvforge", description="Draft a tailored CV from one or more job description URLs")
-@app_commands.describe(urls="Paste one or more JD URLs, separated by spaces")
-async def cvforge(interaction: discord.Interaction, urls: str):
+@tree.command(name="cvforge", description="Draft a tailored CV from a JD link and/or an uploaded file")
+@app_commands.describe(
+    urls="Optional: one or more JD URLs, separated by spaces",
+    jd_file="Optional: JD as PDF, DOCX, TXT, or Markdown",
+)
+async def cvforge(
+    interaction: discord.Interaction,
+    urls: str | None = None,
+    jd_file: discord.Attachment | None = None,
+):
     if not _allowed(interaction):
         await interaction.response.send_message("CVForge is not enabled in this channel.", ephemeral=True)
         return
-    url_list = re.findall(r"https?://\S+", urls)
-    if not url_list:
-        await interaction.response.send_message("Provide at least one http(s) job URL.", ephemeral=True)
+    url_list = re.findall(r"https?://\S+", urls or "")
+    jd_files: list[dict] = []
+    if jd_file:
+        jd_files.append({"name": jd_file.filename or "jd.txt", "bytes": await jd_file.read()})
+    if not url_list and not jd_files:
+        await interaction.response.send_message(
+            "Provide at least one **JD URL** or attach a **JD file** (.pdf, .docx, .md, .txt).",
+            ephemeral=True,
+        )
         return
     cv_path = Path(os.getenv("MASTER_CV_PATH", "master_cv.md"))
     if not cv_path.is_file():
@@ -64,7 +77,10 @@ async def cvforge(interaction: discord.Interaction, urls: str):
         return
     await interaction.response.defer(thinking=True)
     try:
-        result = await build_graph().ainvoke({"urls": url_list, "cv": cv_path.read_text(encoding="utf-8")})
+        payload: dict = {"urls": url_list, "cv": cv_path.read_text(encoding="utf-8")}
+        if jd_files:
+            payload["jd_files"] = jd_files
+        result = await build_graph().ainvoke(payload)
         outdir = Path(os.getenv("OUTPUT_DIR", "outputs")); outdir.mkdir(parents=True, exist_ok=True)
         for item in result["outputs"]:
             safe = re.sub(r"[^a-z0-9]+", "-", f"{item['company']}-{item['role']}".lower()).strip("-") or "cv"

@@ -7,3 +7,4 @@ crawl4ai>=0.3
 weasyprint>=62
 markdown>=3.6
 discord.py>=2.4
+pypdf>=4.0
