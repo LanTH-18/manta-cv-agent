@@ -1,8 +1,7 @@
 """Terminal entry point.
 
-    python cli.py profiles
-    python cli.py create-profile --name "Jane Doe"
-    python cli.py --profile jane-doe --urls "https://example.com/job"
+    python cli.py --urls "https://example.com/job"
+    python cli.py --cv path/to/other-person.md --urls "https://example.com/job"
 """
 import asyncio
 from pathlib import Path
@@ -10,13 +9,12 @@ from pathlib import Path
 import typer
 from dotenv import load_dotenv
 
-from pipeline import run_for_profile
+from pipeline import default_cv_path, default_output_dir, read_default_cv, revise_tailor, run_tailor
 from tools.jd_loader import load_jd_file
-from tools.pdf_exporter import export_pdf
+from tools.pdf_exporter import MAX_PAGES, export_pdf
 from tools.privacy import privacy_report, require_host_storage
-from tools.profiles import create_profile, list_profiles, resolve_profile
 
-app = typer.Typer(help="Create fact-grounded, tailored CVs from a person profile and a JD.")
+app = typer.Typer(help="Create fact-grounded, tailored CVs from a master CV and a JD.")
 
 
 def _boot() -> None:
@@ -31,6 +29,25 @@ def _read_cv_file(path: Path) -> str:
     return loaded["markdown"]
 
 
+def _print_item(item: dict) -> None:
+    paths = item["paths"]
+    if item.get("cached"):
+        typer.echo(
+            f"Already on file (not regenerated): {paths['folder']}\n"
+            f"Draft: {paths['md']}\nGap report: {paths['report']}"
+        )
+    else:
+        typer.echo(f"Draft: {paths['md']}\nGap report: {paths['report']}")
+        if paths["trace"].is_file():
+            typer.echo(f"Trace: {paths['trace']}")
+    critique = item.get("critique") or {}
+    if critique:
+        pages = critique.get("page_count") or "?"
+        revs = item.get("revisions") or 0
+        status = "PASSED" if critique.get("passed") else "NEEDS REVIEW"
+        typer.echo(f"Verify: {status} ({pages}/{MAX_PAGES} pages, {revs} self-revision(s))")
+
+
 @app.command("privacy-check")
 def privacy_check_cmd():
     """Show where personal data is stored and whether Docker host mounts are in place."""
@@ -38,40 +55,17 @@ def privacy_check_cmd():
     typer.echo(privacy_report())
 
 
-@app.command("profiles")
-def profiles_cmd():
-    """List local person profiles."""
-    _boot()
-    rows = list_profiles()
-    if not rows:
-        typer.echo('No profiles yet. Create one with: python cli.py create-profile --name "Your Name"')
-        return
-    for profile in rows:
-        typer.echo(f"{profile.id}\t{profile.name}\t{profile.cv_path}")
-
-
-@app.command("create-profile")
-def create_profile_cmd(
-    name: str = typer.Option(..., "--name", help="Person's display name"),
-    cv: Path | None = typer.Option(None, "--cv", exists=True, readable=True, help="Optional master CV (.md, .txt, .pdf, .docx)"),
-    profile_id: str | None = typer.Option(None, "--id", help="Optional folder id; default is a slug of --name"),
-):
-    """Create profiles/<id>/ for one person."""
-    _boot()
-    try:
-        profile = create_profile(name, cv_text=_read_cv_file(cv) if cv else None, profile_id=profile_id)
-    except (ValueError, FileExistsError) as exc:
-        raise typer.BadParameter(str(exc)) from exc
-    typer.echo(f"Created profile '{profile.id}' at {profile.root}")
-    typer.echo(f"Edit {profile.cv_path} with that person's facts before tailoring.")
-
-
 @app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
     urls: list[str] | None = typer.Option(None, "--urls", help="One or more JD URLs"),
-    profile: str | None = typer.Option(None, "--profile", help="Profile id or person name"),
-    cv: Path | None = typer.Option(None, "--cv", exists=True, readable=True, help="Override: path to a master CV file"),
+    cv: Path | None = typer.Option(
+        None,
+        "--cv",
+        exists=True,
+        readable=True,
+        help="Another person's CV. Required when tailoring anyone other than you. Default: master_cv.md",
+    ),
     output_dir: Path | None = typer.Option(None, "--output-dir"),
 ):
     if ctx.invoked_subcommand is not None:
@@ -85,34 +79,53 @@ def main(
 
     try:
         require_llm_config()
-        person = resolve_profile(profile)
+        if cv is not None:
+            cv_text = _read_cv_file(cv)
+            # Keep other people's drafts out of your default outputs/ folders.
+            out_root = output_dir or (default_output_dir() / cv.stem)
+            guidelines = ""  # your cv_guidelines.md is for your CV only
+        else:
+            cv_text = read_default_cv()
+            out_root = output_dir or default_output_dir()
+            guidelines = None
     except (RuntimeError, FileNotFoundError, ValueError) as exc:
         raise typer.BadParameter(str(exc)) from exc
 
     results = asyncio.run(
-        run_for_profile(
-            person,
-            urls=urls,
-            output_dir=output_dir,
-            cv=cv.read_text(encoding="utf-8") if cv else None,
-        )
+        run_tailor(cv_text, urls=urls, output_dir=out_root, guidelines=guidelines)
     )
 
-    typer.echo(f"Profile: {person.name} ({person.id})")
+    source = str(cv) if cv is not None else str(default_cv_path())
+    typer.echo(f"CV source: {source}")
     for item in results:
-        paths = item["paths"]
-        if item.get("cached"):
-            typer.echo(
-                f"Already on file (not regenerated): {paths['folder']}\n"
-                f"Draft: {paths['md']}\nGap report: {paths['report']}"
-            )
-        else:
-            typer.echo(f"Draft: {paths['md']}\nGap report: {paths['report']}")
-        if typer.confirm("Approve and export this CV as PDF?", default=False):
-            export_pdf(item["markdown"], paths["pdf"])
-            typer.echo(f"PDF: {paths['pdf']}")
-        else:
+        while True:
+            _print_item(item)
+            paths = item["paths"]
+            if typer.confirm("Approve and export this CV as PDF?", default=False):
+                export_pdf(item["markdown"], paths["pdf"])
+                typer.echo(f"PDF: {paths['pdf']}")
+                break
+            if typer.confirm("Request changes and revise this draft?", default=False):
+                note = typer.prompt("Changes to apply")
+                jd = (item.get("gap_report") or {}).get("jd") or {
+                    "company": item["company"],
+                    "role": item["role"],
+                    "url": "",
+                }
+                item = asyncio.run(
+                    revise_tailor(
+                        jd=jd,
+                        cv=item["cv_source"],
+                        previous_markdown=item["markdown"],
+                        user_feedback=note,
+                        output_dir=item["out_root"],
+                        guidelines=item["guidelines"],
+                        plan=item.get("plan"),
+                    )
+                )
+                continue
             typer.echo("PDF export skipped.")
+            break
 
 
 if __name__ == "__main__":

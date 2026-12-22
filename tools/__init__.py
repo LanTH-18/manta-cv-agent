@@ -1,1 +1,1 @@
-"""Helpers used by agent.py, cli.py, and discord_bot.py."""
+"""Helpers used by agent/, cli.py, and discord_bot.py."""

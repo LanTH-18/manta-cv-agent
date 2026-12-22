@@ -1,4 +1,4 @@
-# Personal data stays on the host (mounted at runtime). Do not COPY .env, profiles/, or outputs/.
+# Personal data stays on the host (mounted at runtime). Do not COPY .env, master_cv.md, or outputs/.
 FROM python:3.12-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -26,7 +26,8 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     && python -m playwright install-deps chromium \
     && python -m playwright install chromium
 
-COPY agent.py cli.py discord_bot.py pipeline.py schemas.py ./
+COPY cli.py discord_bot.py pipeline.py schemas.py ./
+COPY agent ./agent
 COPY tools ./tools
 COPY skills ./skills
 

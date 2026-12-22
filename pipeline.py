@@ -1,28 +1,47 @@
-"""Shared tailor run for CLI and Discord.
+"""Shared tailor and revision runs for CLI and Discord.
 
-Resolves cache vs graph, writes new drafts, and returns items with file paths.
+Resolves cache vs agent graph, writes drafts (cv.md, gaps.json, trace.json),
+and supports human-in-the-loop revision without re-scraping or re-parsing.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
-from agent import get_graph
+from agent import default_max_revisions, get_graph, get_revision_graph
 from tools.output_layout import cached_outputs_for_urls, output_paths, write_draft_outputs
-from tools.profiles import Profile
+from tools.prompts import load_cv_guidelines
 
 
-async def run_for_profile(
-    person: Profile,
+def default_cv_path() -> Path:
+    return Path(os.getenv("MASTER_CV_PATH", "master_cv.md"))
+
+
+def default_output_dir() -> Path:
+    return Path(os.getenv("OUTPUT_DIR", "outputs"))
+
+
+def read_default_cv() -> str:
+    path = default_cv_path()
+    if not path.is_file():
+        raise FileNotFoundError(f"Master CV not found: {path}")
+    return path.read_text(encoding="utf-8")
+
+
+async def run_tailor(
+    cv: str,
     urls: list[str] | None = None,
     jd_files: list[dict] | None = None,
     output_dir: Path | None = None,
-    cv: str | None = None,
+    guidelines: str | None = None,
+    max_revisions: int | None = None,
 ) -> list[dict]:
-    """Tailor one profile against one or more JDs. Reuses saved drafts when possible."""
+    """Tailor one CV against one or more JDs. Reuses saved drafts when possible."""
     urls = urls or []
     jd_files = jd_files or []
-    out_root = Path(output_dir) if output_dir else person.output_dir()
+    out_root = Path(output_dir) if output_dir else default_output_dir()
     out_root.mkdir(parents=True, exist_ok=True)
+    effective_guidelines = guidelines if guidelines is not None else load_cv_guidelines()
 
     outputs: list[dict] | None = None
     # URL-only requests can skip scrape/LLM when every JD URL is already on disk.
@@ -32,9 +51,10 @@ async def run_for_profile(
     if outputs is None:
         payload: dict = {
             "urls": urls,
-            "cv": cv if cv is not None else person.read_cv(),
-            "guidelines": person.read_guidelines(),
+            "cv": cv,
+            "guidelines": effective_guidelines,
             "output_dir": str(out_root),
+            "max_revisions": default_max_revisions() if max_revisions is None else max_revisions,
         }
         if jd_files:
             payload["jd_files"] = jd_files
@@ -49,5 +69,54 @@ async def run_for_profile(
             if cached
             else write_draft_outputs(out_root, item)
         )
-        prepared.append({**item, "cached": cached, "paths": paths})
+        prepared.append(
+            {
+                **item,
+                "cached": cached,
+                "paths": paths,
+                "out_root": out_root,
+                "cv_source": cv,
+                "guidelines": effective_guidelines,
+            }
+        )
     return prepared
+
+
+async def revise_tailor(
+    *,
+    jd: dict,
+    cv: str,
+    previous_markdown: str,
+    user_feedback: str,
+    output_dir: Path | None = None,
+    guidelines: str = "",
+    plan: dict | None = None,
+    max_revisions: int | None = None,
+) -> dict:
+    """Re-run tailor -> verify using human feedback without re-scraping or re-parsing."""
+    out_root = Path(output_dir) if output_dir else default_output_dir()
+    out_root.mkdir(parents=True, exist_ok=True)
+    payload: dict = {
+        "current_jd": jd,
+        "cv": cv,
+        "guidelines": guidelines,
+        "output_dir": str(out_root),
+        "plan": plan,
+        "draft": None,
+        "previous_markdown": previous_markdown,
+        "feedback": [user_feedback.strip()],
+        "revision": 0,
+        "max_revisions": default_max_revisions() if max_revisions is None else max_revisions,
+        "trace": [],
+    }
+    result = await get_revision_graph().ainvoke(payload)
+    item = result["outputs"][0]
+    paths = write_draft_outputs(out_root, item)
+    return {
+        **item,
+        "cached": False,
+        "paths": paths,
+        "out_root": out_root,
+        "cv_source": cv,
+        "guidelines": guidelines,
+    }

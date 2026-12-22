@@ -1,6 +1,6 @@
 # Manta CV Agent
 
-Tailors your CV to a job description. Facts come from your local files; the model must not invent experience.
+Tailors your CV to a job description using an **agentic Plan → Tailor → Verify loop**. Facts come only from the supplied CV; the model must not invent experience.
 
 ## How the code fits together
 
@@ -8,27 +8,31 @@ Tailors your CV to a job description. Facts come from your local files; the mode
 Discord /cvforge  or  python cli.py
         │
         ▼
-   pipeline.py  →  cache hit? reuse outputs/<profile>/<job>/
+   pipeline.py  →  cache hit? reuse outputs/<job>/
         │ miss
         ▼
-   agent.py  (LangGraph)
-        scrape  →  tools/scraper.py  or  tools/jd_loader.py
-        parse   →  tools/llm.chat_json  +  skills/parse.md
-        tailor  →  tools/llm.chat_json  +  skills/tailor.md  +  profiles/<id>/master_cv.md
+   agent/  (LangGraph)
+        intake  →  tools/scraper.py (with HTTP fallback) or tools/jd_loader.py
+        parse   →  [fast model]     tools/llm.py + skills/parse.md
+        plan    →  [thinking model] tools/llm.py + skills/plan.md
+        tailor  →  [thinking model] tools/llm.py + skills/tailor.md + master_cv.md
+        verify  →  WeasyPrint page count (<= 2) + [thinking critic] skills/verify.md
+          ▲          │
+          └──(retry)─┘  (up to AGENT_MAX_REVISIONS, or human "Request changes" modal)
         │
         ▼
-   outputs/<profile-id>/<company-role>/   cv.md   gaps.json   cv.pdf (after Approve)
+   outputs/<company-role>/   cv.md   gaps.json   trace.json   cv.pdf (after Approve)
 ```
 
 | Path | Role |
 |------|------|
-| `pipeline.py` | Shared run used by CLI and Discord: cache, graph, write drafts. |
-| `agent.py` | LangGraph: scrape → parse → tailor. |
-| `discord_bot.py` | Slash commands, Approve/Reject PDF. |
-| `cli.py` | Same pipeline from the terminal. |
-| `schemas.py` | Pydantic shapes for parsed JD, matches, and CV output. |
-| `tools/llm.py` | OpenAI-compatible chat client for parse/tailor JSON steps. |
-| `tools/` | Prompts, scrape/load JD, profiles, output folders, PDF. |
+| `pipeline.py` | Shared run & revision facade for CLI and Discord: cache, graph, write drafts. |
+| `agent/` | LangGraph state, graph wiring, and nodes (`intake`, `parse`, `plan`, `tailor`, `verify`). |
+| `discord_bot.py` | `/cvforge`, Approve PDF, Request changes modal (revise loop), Reject. |
+| `cli.py` | Same pipeline and revision loop from the terminal. |
+| `schemas.py` | Pydantic shapes for `ParsedJD`, `TailorPlan`, `Critique`, `TraceEntry`, and `CVOutput`. |
+| `tools/llm.py` | OpenAI-compatible client with fast/thinking model routing and `<think>` stripping. |
+| `tools/` | Prompts, scrape/load JD, output folders, WeasyPrint page check & PDF export, privacy. |
 | `skills/` | Prompt text. YAML frontmatter is notes only; the body is sent to the model. |
 
 Read the comments at the top of each `.py` file for the step-by-step flow.
@@ -40,15 +44,15 @@ Personal data stays on **your host**. It is gitignored and never copied into the
 | Host path | Purpose |
 |-----------|---------|
 | `.env` | API key, Discord token |
-| `profiles/` | One folder per person |
-| `outputs/` | Generated CVs |
+| `master_cv.md` | Your career facts |
+| `cv_guidelines.md` | Tone and structure for your CV |
+| `outputs/` | Generated CVs, gap reports, and local reasoning traces (`trace.json`) |
 | `mycv/` | Optional raw resumes |
-| `master_cv.md` / `cv_guidelines.md` | Legacy files; copied into the first profile if needed |
 
 Guarantees:
 
 - The image contains code and `skills/` only.
-- Compose mounts `profiles/` and `outputs/` from the host (`MANTA_DATA_DIR`, default `.`).
+- Compose mounts `master_cv.md`, `cv_guidelines.md`, and `outputs/` from the host (`MANTA_DATA_DIR`, default `.`).
 - The container root is **read-only**, so the bot cannot save CVs inside the container.
 - If those mounts are missing, the bot **refuses to start**.
 - Check anytime: `python cli.py privacy-check` or  
@@ -56,7 +60,7 @@ Guarantees:
 
 What still leaves the machine while a job runs (not stored by this app):
 
-- The LLM provider you set in `.env` receives the JD and that profile’s CV text.
+- The LLM provider you set in `.env` receives the JD and the CV text used for that run.
 - Discord shows the draft in the channel you configured.
 
 Copy `.env.example` → `.env` and put secrets only in `.env`.
@@ -65,25 +69,28 @@ Copy `.env.example` → `.env` and put secrets only in `.env`.
 
 ```bash
 cp .env.example .env
-python cli.py create-profile --name "Your Name"
-# or keep a legacy master_cv.md; the bot copies it into profiles/ on first start
+cp master_cv.example.md master_cv.md
+cp cv_guidelines.example.md cv_guidelines.md
 ```
 
-Edit `profiles/<id>/master_cv.md` with that person's facts. Add more people with `create-profile` again.
+Edit `master_cv.md` with your facts.
 
-## Profiles
+## Your CV vs someone else
 
-Each profile is one person. Tailoring always uses **that person's** CV + the JD.
+Default runs use **your** `master_cv.md` and only need a JD.
+
+To tailor **another person**, supply **that person's CV and the JD**. Do not reuse your master CV.
 
 ```bash
-python cli.py profiles
-python cli.py create-profile --name "Jane Doe" --cv path/to/jane.md
-python cli.py --profile jane-doe --urls "https://example.com/job"
+python cli.py --urls "https://example.com/job"
+python cli.py --cv path/to/their-cv.md --urls "https://example.com/job"
 ```
 
-In Discord: `/profiles`, `/profile-create`, then `/cvforge` and choose **profile**.
+In Discord: `/cvforge` with a JD URL or file. Attach **cv_file** only when the CV is not yours.
 
-In this Cursor chat you can say: *customize profile `jane-doe` for this JD: …*
+In this Cursor chat: if you mention another person, provide their CV and the JD.
+
+Other-person drafts are saved under `outputs/<cv-filename>/`.
 
 ## Agent skills (prompt engineering)
 
@@ -94,9 +101,11 @@ See `skills/README.md` for the full index. Main files:
 | File | Role |
 |------|------|
 | `scrape.md` | JD intake rules (scraper/loader; not LLM) |
-| `parse.md` | LLM: extract company, role, requirements |
-| `tailor.md` | LLM: match CV and write draft |
-| `guidelines.md` | Wraps your local `cv_guidelines.md` inside `tailor` |
+| `parse.md` | Fast LLM: extract company, role, requirements |
+| `plan.md` | Thinking LLM: prioritize requirements, map CV evidence, plan 2-page fit |
+| `tailor.md` | Thinking LLM: match CV and write or revise draft |
+| `verify.md` | Thinking LLM critic: audit draft against source CV for unsupported claims |
+| `guidelines.md` | Wraps your local `cv_guidelines.md` inside `plan` and `tailor` |
 | `json_reply.md` | JSON output format suffix for all LLM steps |
 
 Edit skill bodies to change behavior. After edits: `docker compose up -d --build`.
@@ -110,7 +119,7 @@ docker compose logs -f
 
 Stop: `docker compose down`
 
-After you edit `.env` or a file under `profiles/`:
+After you edit `.env`, `master_cv.md`, or `cv_guidelines.md`:
 
 ```bash
 docker compose up -d --force-recreate
@@ -121,9 +130,8 @@ docker compose up -d --force-recreate
 1. Create a bot in the [Developer Portal](https://discord.com/developers/applications).
 2. Invite it with scopes `bot` and `applications.commands`.
 3. Put `DISCORD_BOT_TOKEN` and optional `DISCORD_CHANNEL_ID` in `.env`.
-4. `/profile-create` for each person, or `/profiles` to list them.
-5. `/cvforge` with **profile**, a JD **URL**, and/or a JD **file**.
-6. Review the draft, then **Approve** (PDF) or **Reject**.
+4. `/cvforge` with a JD **URL** and/or a JD **file**. Attach **cv_file** only for someone else.
+5. Review the verified draft, then **Approve** (PDF), **Request changes** (revise with feedback), or **Reject**.
 
 ## Environment
 
@@ -131,11 +139,14 @@ docker compose up -d --force-recreate
 |----------|---------|
 | `LLM_API_KEY` | OpenAI-compatible key (e.g. Huawei Cloud MaaS) |
 | `LLM_BASE_URL` | Provider endpoint, if not OpenAI |
-| `LLM_MODEL` | Model name |
+| `LLM_MODEL` | Fast default model (used for `parse`, fallback for thinking steps) |
+| `LLM_THINKING_MODEL` | Optional reasoning model for `plan`, `tailor`, `verify` |
+| `LLM_REASONING_EFFORT` | Optional reasoning effort (`low`, `medium`, `high`) |
+| `AGENT_MAX_REVISIONS` | Max automatic verify → tailor loops per draft (default `2`) |
 | `DISCORD_BOT_TOKEN` | Discord bot |
 | `DISCORD_CHANNEL_ID` | Optional: lock the bot to one channel |
 | `OUTPUT_DIR` | Default `outputs` |
-| `DEFAULT_PROFILE` | Optional profile id when several exist and none is chosen |
+| `MASTER_CV_PATH` | Default `master_cv.md` |
 
 ## Owner auto-merge
 

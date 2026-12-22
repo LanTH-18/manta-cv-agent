@@ -10,7 +10,7 @@ _FRONTMATTER = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n", re.DOTALL)
 
 
 def load_cv_guidelines(path: str | Path | None = None) -> str:
-    """Read guidelines from a profile path, or the legacy root cv_guidelines.md."""
+    """Read guidelines from a path, or the root cv_guidelines.md."""
     guide = Path(path) if path else Path("cv_guidelines.md")
     return guide.read_text(encoding="utf-8").strip() if guide.is_file() else ""
 

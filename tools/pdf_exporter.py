@@ -1,9 +1,7 @@
-"""Render tailored CV markdown to a PDF. Called after you Approve a draft."""
+"""Render tailored CV markdown to a PDF, or count pages for agent self-verification."""
 from pathlib import Path
-import markdown
-from weasyprint import HTML
 
-MAX_PAGES = 2  # hard cap; export fails if the rendered PDF is longer
+MAX_PAGES = 2  # hard cap; verify node and export both enforce this limit
 
 # Layout used to live in templates/cv_template.html. Keep CSS tight so 2 pages fit.
 CV_HTML_SHELL = """<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
@@ -20,11 +18,27 @@ strong { font-weight: 600; }
 </style></head><body>{{ content }}</body></html>"""
 
 
-def export_pdf(markdown_text: str, destination: str | Path) -> None:
+def _render_document(markdown_text: str):
+    import markdown
+    from weasyprint import HTML
+
     body = markdown.markdown(markdown_text, extensions=["tables"])
     html = CV_HTML_SHELL.replace("{{ content }}", body)
-    document = HTML(string=html).render()
+    return HTML(string=html).render()
+
+
+def count_pages(markdown_text: str) -> int:
+    """Dry-run WeasyPrint layout and return the exact A4 page count."""
+    if not (markdown_text or "").strip():
+        return 0
+    return len(_render_document(markdown_text).pages)
+
+
+def export_pdf(markdown_text: str, destination: str | Path) -> None:
+    document = _render_document(markdown_text)
     pages = len(document.pages)
     if pages > MAX_PAGES:
-        raise ValueError(f"CV is {pages} pages; maximum is {MAX_PAGES}. Shorten the draft and export again.")
+        raise ValueError(
+            f"CV is {pages} pages; maximum is {MAX_PAGES}. Shorten the draft and export again."
+        )
     document.write_pdf(str(destination))
