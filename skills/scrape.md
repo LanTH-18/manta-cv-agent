@@ -1,6 +1,6 @@
 ---
-used_for: LangGraph `scrape` node — load job text from URLs (`tools/scraper.py`) or uploads (`tools/jd_loader.py`). This file documents intake rules; it is not sent to the LLM.
-graph_node: scrape
+used_for: LangGraph `intake` node — load job text from URLs (`tools/scraper.py`) or uploads (`tools/jd_loader.py`). This file documents intake rules; it is not sent to the LLM.
+graph_node: intake
 ---
 
 - Keep the original JD wording. Do not summarize, rewrite, or add requirements.

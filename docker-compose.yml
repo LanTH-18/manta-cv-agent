@@ -1,5 +1,5 @@
 # Personal data stays on the host:
-#   ${MANTA_DATA_DIR}/profiles  and  ${MANTA_DATA_DIR}/outputs
+#   ${MANTA_DATA_DIR}/master_cv.md, cv_guidelines.md, and outputs/
 # The image contains code only. The container root is read-only.
 
 x-app: &app
@@ -10,6 +10,7 @@ x-app: &app
   environment:
     HOME: /tmp
     OUTPUT_DIR: /app/outputs
+    MASTER_CV_PATH: /app/master_cv.md
   read_only: true
   tmpfs:
     - /tmp
@@ -17,7 +18,8 @@ x-app: &app
   security_opt:
     - no-new-privileges:true
   volumes:
-    - ${MANTA_DATA_DIR:-.}/profiles:/app/profiles
+    - ${MANTA_DATA_DIR:-.}/master_cv.md:/app/master_cv.md:ro
+    - ${MANTA_DATA_DIR:-.}/cv_guidelines.md:/app/cv_guidelines.md:ro
     - ${MANTA_DATA_DIR:-.}/outputs:/app/outputs
     - ./skills:/app/skills:ro
 

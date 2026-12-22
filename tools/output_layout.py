@@ -1,4 +1,4 @@
-"""Per-JD folders under a profile output root: <company-role>/{cv.md, gaps.json, cv.pdf}."""
+"""Per-JD folders under outputs/: <company-role>/{cv.md, gaps.json, trace.json, cv.pdf}."""
 from __future__ import annotations
 
 import json
@@ -16,6 +16,7 @@ def output_paths(base: Path, company: str, role: str) -> dict[str, Path]:
         "folder": folder,
         "md": folder / "cv.md",
         "report": folder / "gaps.json",
+        "trace": folder / "trace.json",
         "pdf": folder / "cv.pdf",
     }
 
@@ -38,17 +39,28 @@ def _load_folder_output(folder: Path, company: str, role: str) -> dict | None:
             gap_report = json.loads(report_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             pass
-    return {
+    item: dict = {
         "company": company,
         "role": role,
         "markdown": markdown,
         "gap_report": gap_report,
         "cached": True,
     }
+    trace_path = folder / "trace.json"
+    if trace_path.is_file():
+        try:
+            saved_trace = json.loads(trace_path.read_text(encoding="utf-8"))
+            if isinstance(saved_trace, dict):
+                for key in ("plan", "critique", "revisions", "trace"):
+                    if key in saved_trace:
+                        item[key] = saved_trace[key]
+        except json.JSONDecodeError:
+            pass
+    return item
 
 
 def try_load_existing(base: Path, company: str, role: str) -> dict | None:
-    """Return saved cv.md + gaps.json for this company/role, or None."""
+    """Return saved cv.md + gaps.json (+ optional trace.json) for this job, or None."""
     return _load_folder_output(base / jd_slug(company, role), company, role)
 
 
@@ -88,9 +100,20 @@ def cached_outputs_for_urls(base: Path, urls: list[str]) -> list[dict] | None:
 
 
 def write_draft_outputs(base: Path, item: dict) -> dict[str, Path]:
-    """Write cv.md and gaps.json for a new draft. PDF is created later on Approve."""
+    """Write cv.md, gaps.json, and trace.json for a draft. PDF is created on Approve."""
     paths = output_paths(base, item["company"], item["role"])
     paths["folder"].mkdir(parents=True, exist_ok=True)
     paths["md"].write_text(item["markdown"], encoding="utf-8")
-    paths["report"].write_text(json.dumps(item["gap_report"], ensure_ascii=False, indent=2), encoding="utf-8")
+    paths["report"].write_text(
+        json.dumps(item["gap_report"], ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    trace_payload = {
+        key: item[key]
+        for key in ("plan", "critique", "revisions", "trace")
+        if key in item and item[key] is not None
+    }
+    if trace_payload:
+        paths["trace"].write_text(
+            json.dumps(trace_payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
     return paths

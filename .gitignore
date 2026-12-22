@@ -13,10 +13,9 @@ dist/
 *.egg-info/
 .DS_Store
 
-# Personal data — host only, never commit (root legacy files only)
+# Personal data — host only, never commit
 /master_cv.md
 /cv_guidelines.md
 mycv/
-profiles/
 outputs/
 data/
