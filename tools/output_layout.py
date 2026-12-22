@@ -1,23 +1,59 @@
-"""Per-JD folders under outputs/: <company-role>/{cv.md, gaps.json, trace.json, cv.pdf}."""
+"""Per-JD folders under outputs/: <company-role>/{cv.md, gaps.json, trace.json, <resume>.pdf}."""
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
+
+from tools.pdf_exporter import export_pdf
 
 
 def jd_slug(company: str, role: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", f"{company}-{role}".lower()).strip("-") or "cv"
 
 
-def output_paths(base: Path, company: str, role: str) -> dict[str, Path]:
+def default_resume_pdf_basename() -> str:
+    raw = (os.getenv("RESUME_PDF_BASENAME") or "LanHuynh_Resume").strip()
+    return raw.removesuffix(".pdf") or "LanHuynh_Resume"
+
+
+def resume_basename_from_cv_filename(filename: str) -> str:
+    """Basename for /cvcook uploads (e.g. jane-doe_Resume)."""
+    stem = Path(filename or "upload").stem
+    clean = re.sub(r"[^a-zA-Z0-9_-]+", "_", stem).strip("_") or "Tailored"
+    if clean.lower() in ("cv", "resume"):
+        return "Tailored_Resume"
+    if not clean.lower().endswith("resume"):
+        clean = f"{clean}_Resume"
+    return clean
+
+
+def _pdf_path(folder: Path, basename: str) -> Path:
+    target = folder / f"{basename}.pdf"
+    legacy = folder / "cv.pdf"
+    if target.is_file():
+        return target
+    if legacy.is_file():
+        return legacy
+    return target
+
+
+def output_paths(
+    base: Path,
+    company: str,
+    role: str,
+    pdf_basename: str | None = None,
+) -> dict[str, Path]:
     folder = base / jd_slug(company, role)
+    basename = (pdf_basename or default_resume_pdf_basename()).strip().removesuffix(".pdf")
     return {
         "folder": folder,
         "md": folder / "cv.md",
         "report": folder / "gaps.json",
         "trace": folder / "trace.json",
-        "pdf": folder / "cv.pdf",
+        "pdf": _pdf_path(folder, basename),
+        "pdf_basename": basename,
     }
 
 
@@ -99,9 +135,13 @@ def cached_outputs_for_urls(base: Path, urls: list[str]) -> list[dict] | None:
     return hits
 
 
-def write_draft_outputs(base: Path, item: dict) -> dict[str, Path]:
-    """Write cv.md, gaps.json, and trace.json for a draft. PDF is created on Approve."""
-    paths = output_paths(base, item["company"], item["role"])
+def write_draft_outputs(
+    base: Path,
+    item: dict,
+    pdf_basename: str | None = None,
+) -> dict[str, Path]:
+    """Write cv.md, gaps.json, trace.json, and LanHuynh_Resume.pdf (or configured basename)."""
+    paths = output_paths(base, item["company"], item["role"], pdf_basename)
     paths["folder"].mkdir(parents=True, exist_ok=True)
     paths["md"].write_text(item["markdown"], encoding="utf-8")
     paths["report"].write_text(
@@ -116,4 +156,10 @@ def write_draft_outputs(base: Path, item: dict) -> dict[str, Path]:
         paths["trace"].write_text(
             json.dumps(trace_payload, ensure_ascii=False, indent=2), encoding="utf-8"
         )
+    pdf_out = paths["folder"] / f"{paths['pdf_basename']}.pdf"
+    paths["pdf"] = pdf_out
+    try:
+        export_pdf(item["markdown"], pdf_out)
+    except ValueError:
+        pass  # still >2 pages — Approve after revise, or Request changes
     return paths

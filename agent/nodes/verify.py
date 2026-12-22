@@ -66,7 +66,7 @@ async def verify_node(state: AgentState) -> dict:
         cv=state["cv"],
         draft_markdown=markdown_text,
     )
-    result = await asyncio.to_thread(chat_json_traced, prompt, role="thinking")
+    result = await asyncio.to_thread(chat_json_traced, prompt, role="thinking", agent="verify")
     data = result.data
 
     unsupported = [str(x).strip() for x in (data.get("unsupported_claims") or []) if str(x).strip()]

@@ -1,9 +1,14 @@
-"""OpenAI-compatible LLM client with thinking-model support.
+"""OpenAI-compatible LLM client with thinking-model and per-agent routing.
 
-Config comes from .env:
-- LLM_API_KEY, LLM_BASE_URL, LLM_MODEL (fast default, e.g. parse)
-- LLM_THINKING_MODEL (optional reasoning model for plan/tailor/verify; falls back to LLM_MODEL)
-- LLM_REASONING_EFFORT (optional: low | medium | high)
+Config comes from .env (highest priority first):
+- Per-agent overrides for AGENT in {PARSE, PLAN, TAILOR, VERIFY}:
+    LLM_<AGENT>_MODEL, LLM_<AGENT>_REASONING_EFFORT,
+    LLM_<AGENT>_BASE_URL, LLM_<AGENT>_API_KEY
+- Role defaults:
+    LLM_THINKING_MODEL (for plan/tailor/verify; falls back to LLM_MODEL)
+    LLM_REASONING_EFFORT (optional: low | medium | high; per-agent supports 'off'/'none')
+- Global defaults:
+    LLM_API_KEY, LLM_BASE_URL, LLM_MODEL
 
 Older OPENAI_* names still work as fallbacks.
 """
@@ -18,6 +23,8 @@ from functools import lru_cache
 
 from openai import OpenAI
 
+AGENT_NAMES = ("parse", "plan", "tailor", "verify")
+
 
 @dataclass(frozen=True)
 class LLMResult:
@@ -30,13 +37,24 @@ class LLMResult:
     duration_ms: int
 
 
-def llm_api_key() -> str | None:
+def _agent_env(agent: str | None, suffix: str) -> str:
+    if not agent:
+        return ""
+    return (os.getenv(f"LLM_{agent.strip().upper()}_{suffix}") or "").strip()
+
+
+def llm_api_key(agent: str | None = None) -> str | None:
+    per_agent = _agent_env(agent, "API_KEY")
+    if per_agent:
+        return per_agent
     return (os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY") or "").strip() or None
 
 
-def llm_base_url() -> str | None:
+def llm_base_url(agent: str | None = None) -> str | None:
+    per_agent = _agent_env(agent, "BASE_URL")
     url = (
-        os.getenv("LLM_BASE_URL")
+        per_agent
+        or os.getenv("LLM_BASE_URL")
         or os.getenv("OPENAI_BASE_URL")
         or os.getenv("OPENAI_API_URL")
         or ""
@@ -44,8 +62,11 @@ def llm_base_url() -> str | None:
     return url.rstrip("/") if url else None
 
 
-def llm_model(role: str = "fast") -> str:
-    """Return the configured model for a role ('fast' or 'thinking')."""
+def llm_model(role: str = "fast", agent: str | None = None) -> str:
+    """Return the configured model for a specific agent or role ('fast' / 'thinking')."""
+    per_agent = _agent_env(agent, "MODEL")
+    if per_agent:
+        return per_agent
     if role == "thinking":
         thinking = (os.getenv("LLM_THINKING_MODEL") or "").strip()
         if thinking:
@@ -53,26 +74,45 @@ def llm_model(role: str = "fast") -> str:
     return (os.getenv("LLM_MODEL") or os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip()
 
 
-def llm_reasoning_effort() -> str | None:
+def llm_reasoning_effort(role: str = "thinking", agent: str | None = None) -> str | None:
+    """Return reasoning effort for an agent/role ('low'|'medium'|'high', or None)."""
+    per_agent = _agent_env(agent, "REASONING_EFFORT").lower()
+    if per_agent in {"off", "none"}:
+        return None
+    if per_agent in {"low", "medium", "high"}:
+        return per_agent
+    if role != "thinking":
+        return None
     effort = (os.getenv("LLM_REASONING_EFFORT") or "").strip().lower()
     return effort if effort in {"low", "medium", "high"} else None
 
 
-def require_llm_config() -> None:
-    if not llm_api_key():
+def require_llm_config(agent: str | None = None) -> None:
+    if agent:
+        if not llm_api_key(agent):
+            raise RuntimeError(
+                f"Set LLM_{agent.upper()}_API_KEY or LLM_API_KEY in .env."
+            )
+        return
+    if not any(llm_api_key(a) for a in (None, *AGENT_NAMES)):
         raise RuntimeError(
             "Set LLM_API_KEY in .env (any OpenAI-compatible provider, e.g. Huawei Cloud MaaS)."
         )
 
 
-@lru_cache(maxsize=1)
-def openai_compat_client() -> OpenAI:
-    require_llm_config()
-    kwargs: dict = {"api_key": llm_api_key()}
-    base = llm_base_url()
-    if base:
-        kwargs["base_url"] = base
+@lru_cache(maxsize=8)
+def _cached_client(api_key: str, base_url: str | None) -> OpenAI:
+    kwargs: dict = {"api_key": api_key}
+    if base_url:
+        kwargs["base_url"] = base_url
     return OpenAI(**kwargs)
+
+
+def openai_compat_client(agent: str | None = None) -> OpenAI:
+    require_llm_config(agent)
+    api_key = llm_api_key(agent)
+    assert api_key is not None
+    return _cached_client(api_key, llm_base_url(agent))
 
 
 _JSON_FENCE = re.compile(r"```(?:json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
@@ -137,19 +177,20 @@ def chat_json_traced(
     user_prompt: str | None = None,
     *,
     role: str = "fast",
+    agent: str | None = None,
 ) -> LLMResult:
     """Chat completion that returns one parsed JSON object plus reasoning trace.
 
-    Tries JSON mode (and reasoning_effort for thinking role) first, then falls back
+    Tries JSON mode (and reasoning_effort when configured) first, then falls back
     to a plain completion and extracts JSON after stripping <think> blocks.
     """
     from tools.prompts import json_reply_suffix
 
-    client = openai_compat_client()
-    model = llm_model(role=role)
+    client = openai_compat_client(agent=agent)
+    model = llm_model(role=role, agent=agent)
     suffix = json_reply_suffix().strip()
     messages = _build_messages(system_prompt, user_prompt, suffix)
-    effort = llm_reasoning_effort() if role == "thinking" else None
+    effort = llm_reasoning_effort(role=role, agent=agent)
 
     started = time.monotonic()
     last_text = ""
@@ -193,6 +234,7 @@ def chat_json(
     user_prompt: str | None = None,
     *,
     role: str = "fast",
+    agent: str | None = None,
 ) -> dict:
     """Convenience wrapper returning only the parsed JSON dict."""
-    return chat_json_traced(system_prompt, user_prompt, role=role).data
+    return chat_json_traced(system_prompt, user_prompt, role=role, agent=agent).data

@@ -26,7 +26,7 @@ async def plan_node(state: AgentState) -> dict:
         jd_json=jd.model_dump_json(),
         cv=state["cv"],
     )
-    result = await asyncio.to_thread(chat_json_traced, prompt, role="thinking")
+    result = await asyncio.to_thread(chat_json_traced, prompt, role="thinking", agent="plan")
     plan = TailorPlan.model_validate(result.data)
     trace = list(state.get("trace") or [])
     trace.append(

@@ -15,7 +15,7 @@ async def parse_node(state: AgentState) -> dict:
     trace: list[dict] = list(state.get("trace") or [])
     for page in state.get("raw_pages") or []:
         prompt = render_skill("parse", jd_markdown=page["markdown"])
-        result = await asyncio.to_thread(chat_json_traced, prompt, role="fast")
+        result = await asyncio.to_thread(chat_json_traced, prompt, role="fast", agent="parse")
         jd = ParsedJD.model_validate({**result.data, "url": page["url"]})
         jds.append(jd.model_dump(mode="json"))
         trace.append(

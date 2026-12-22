@@ -16,6 +16,7 @@ dist/
 # Personal data — host only, never commit
 /master_cv.md
 /cv_guidelines.md
+profiles/
 mycv/
 outputs/
 data/

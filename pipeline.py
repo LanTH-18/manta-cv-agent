@@ -9,7 +9,13 @@ import os
 from pathlib import Path
 
 from agent import default_max_revisions, get_graph, get_revision_graph
-from tools.output_layout import cached_outputs_for_urls, output_paths, write_draft_outputs
+from tools.cv_source import prepare_cv_for_agent
+from tools.output_layout import (
+    cached_outputs_for_urls,
+    default_resume_pdf_basename,
+    output_paths,
+    write_draft_outputs,
+)
 from tools.prompts import load_cv_guidelines
 
 
@@ -25,7 +31,7 @@ def read_default_cv() -> str:
     path = default_cv_path()
     if not path.is_file():
         raise FileNotFoundError(f"Master CV not found: {path}")
-    return path.read_text(encoding="utf-8")
+    return prepare_cv_for_agent(path.read_text(encoding="utf-8"))
 
 
 async def run_tailor(
@@ -35,8 +41,11 @@ async def run_tailor(
     output_dir: Path | None = None,
     guidelines: str | None = None,
     max_revisions: int | None = None,
+    resume_pdf_basename: str | None = None,
 ) -> list[dict]:
     """Tailor one CV against one or more JDs. Reuses saved drafts when possible."""
+    cv = prepare_cv_for_agent(cv)
+    pdf_base = resume_pdf_basename or default_resume_pdf_basename()
     urls = urls or []
     jd_files = jd_files or []
     out_root = Path(output_dir) if output_dir else default_output_dir()
@@ -65,9 +74,9 @@ async def run_tailor(
     for item in outputs:
         cached = bool(item.get("cached"))
         paths = (
-            output_paths(out_root, item["company"], item["role"])
+            output_paths(out_root, item["company"], item["role"], pdf_base)
             if cached
-            else write_draft_outputs(out_root, item)
+            else write_draft_outputs(out_root, item, pdf_base)
         )
         prepared.append(
             {
@@ -77,6 +86,7 @@ async def run_tailor(
                 "out_root": out_root,
                 "cv_source": cv,
                 "guidelines": effective_guidelines,
+                "resume_pdf_basename": pdf_base,
             }
         )
     return prepared
@@ -92,8 +102,11 @@ async def revise_tailor(
     guidelines: str = "",
     plan: dict | None = None,
     max_revisions: int | None = None,
+    resume_pdf_basename: str | None = None,
 ) -> dict:
     """Re-run tailor -> verify using human feedback without re-scraping or re-parsing."""
+    cv = prepare_cv_for_agent(cv)
+    pdf_base = resume_pdf_basename or default_resume_pdf_basename()
     out_root = Path(output_dir) if output_dir else default_output_dir()
     out_root.mkdir(parents=True, exist_ok=True)
     payload: dict = {
@@ -111,7 +124,7 @@ async def revise_tailor(
     }
     result = await get_revision_graph().ainvoke(payload)
     item = result["outputs"][0]
-    paths = write_draft_outputs(out_root, item)
+    paths = write_draft_outputs(out_root, item, pdf_base)
     return {
         **item,
         "cached": False,
@@ -119,4 +132,5 @@ async def revise_tailor(
         "out_root": out_root,
         "cv_source": cv,
         "guidelines": guidelines,
+        "resume_pdf_basename": pdf_base,
     }

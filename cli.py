@@ -10,6 +10,7 @@ import typer
 from dotenv import load_dotenv
 
 from pipeline import default_cv_path, default_output_dir, read_default_cv, revise_tailor, run_tailor
+from tools.output_layout import default_resume_pdf_basename, resume_basename_from_cv_filename
 from tools.jd_loader import load_jd_file
 from tools.pdf_exporter import MAX_PAGES, export_pdf
 from tools.privacy import privacy_report, require_host_storage
@@ -84,15 +85,23 @@ def main(
             # Keep other people's drafts out of your default outputs/ folders.
             out_root = output_dir or (default_output_dir() / cv.stem)
             guidelines = ""  # your cv_guidelines.md is for your CV only
+            pdf_base = resume_basename_from_cv_filename(cv.name)
         else:
             cv_text = read_default_cv()
             out_root = output_dir or default_output_dir()
             guidelines = None
+            pdf_base = default_resume_pdf_basename()
     except (RuntimeError, FileNotFoundError, ValueError) as exc:
         raise typer.BadParameter(str(exc)) from exc
 
     results = asyncio.run(
-        run_tailor(cv_text, urls=urls, output_dir=out_root, guidelines=guidelines)
+        run_tailor(
+            cv_text,
+            urls=urls,
+            output_dir=out_root,
+            guidelines=guidelines,
+            resume_pdf_basename=pdf_base,
+        )
     )
 
     source = str(cv) if cv is not None else str(default_cv_path())
@@ -101,7 +110,9 @@ def main(
         while True:
             _print_item(item)
             paths = item["paths"]
-            if typer.confirm("Approve and export this CV as PDF?", default=False):
+            if paths["pdf"].is_file():
+                typer.echo(f"PDF: {paths['pdf']}")
+            if typer.confirm("Approve and re-export this CV as PDF?", default=False):
                 export_pdf(item["markdown"], paths["pdf"])
                 typer.echo(f"PDF: {paths['pdf']}")
                 break
@@ -121,6 +132,7 @@ def main(
                         output_dir=item["out_root"],
                         guidelines=item["guidelines"],
                         plan=item.get("plan"),
+                        resume_pdf_basename=item.get("resume_pdf_basename"),
                     )
                 )
                 continue

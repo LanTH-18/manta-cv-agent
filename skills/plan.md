@@ -13,7 +13,7 @@ Rules:
 - Plan what older or lower-relevance details to trim or drop so the final CV fits strictly within **2 A4 pages**.
 
 Return one JSON object with keys:
-- `target_positioning` — one concise sentence describing the truthful angle to lead with in the summary
+- `target_positioning` — one concise sentence aligned with the **JD role** (from parsed job), not a generic title list from SOURCE CV
 - `priority_requirements` — array of top JD requirements in priority order
 - `selected_evidence` — array of concrete CV facts/bullets to emphasize first
 - `explicit_gaps` — array of JD requirements not supported by SOURCE CV

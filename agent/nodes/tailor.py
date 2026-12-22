@@ -54,7 +54,7 @@ async def tailor_node(state: AgentState) -> dict:
         jd_json=jd.model_dump_json(),
         cv=state["cv"],
     )
-    result = await asyncio.to_thread(chat_json_traced, prompt, role="thinking")
+    result = await asyncio.to_thread(chat_json_traced, prompt, role="thinking", agent="tailor")
     data = result.data
     matches = [RequirementMatch.model_validate(m) for m in data.get("matches", [])]
     report = MatchReport(jd=jd, matches=matches)

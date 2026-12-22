@@ -18,6 +18,7 @@ The agent still must not invent facts—only reorganize and phrase what appears 
 
 ## Tailoring rules
 
+- Use the **JD role** for positioning; optional **Target titles** lines in the master CV are notes only and must not appear in the tailored CV.
 - Mirror JD keywords only when your master CV supports them (same skill, employer, or project).
 - Put the strongest JD-aligned bullets for the target role first.
 - Do not add skills, certs, dates, or metrics that are not in the master CV.

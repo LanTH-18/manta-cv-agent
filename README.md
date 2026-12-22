@@ -29,10 +29,40 @@ cp .env.example .env
 cp master_cv.example.md master_cv.md
 cp cv_guidelines.example.md cv_guidelines.md
 ```
-Fill in `.env` (minimum: `LLM_API_KEY`, `LLM_MODEL`, `DISCORD_BOT_TOKEN`) and put your real career facts in `master_cv.md`.
+Fill in `.env` and put your real career facts in `master_cv.md`.
+
+### 3. Agentic configuration (`.env`)
+
+**Easiest (1 model):** set only `LLM_MODEL` and leave `LLM_THINKING_MODEL` blank — all nodes (`parse`, `plan`, `tailor`, `verify`) reuse `LLM_MODEL` with `AGENT_MAX_REVISIONS=2` by default:
+```env
+LLM_API_KEY=your-key
+LLM_BASE_URL=https://your-provider/v1   # omit for OpenAI directly
+LLM_MODEL=your-model
+DISCORD_BOT_TOKEN=your-bot-token
+```
+
+**Fast + Thinking split (recommended):** add a reasoning model for `plan`, `tailor`, and `verify` while keeping `parse` fast:
+```env
+LLM_MODEL=your-fast-model
+LLM_THINKING_MODEL=your-thinking-model
+LLM_REASONING_EFFORT=medium             # low | medium | high (optional)
+AGENT_MAX_REVISIONS=1                   # 0 = no retries, 1 = fast, 2 = default
+```
+
+**Per-agent overrides (optional):** tune each agent (`PARSE`, `PLAN`, `TAILOR`, `VERIFY`) independently — model, reasoning effort (`low | medium | high | off`), and even a different provider endpoint/key:
+```env
+LLM_PARSE_MODEL=your-fast-model
+LLM_PLAN_MODEL=your-reasoning-model
+LLM_TAILOR_MODEL=your-best-writer-model
+LLM_VERIFY_MODEL=your-strict-critic-model
+LLM_TAILOR_REASONING_EFFORT=high
+LLM_VERIFY_REASONING_EFFORT=low
+# Optional per-agent provider: LLM_<AGENT>_BASE_URL and LLM_<AGENT>_API_KEY
+```
+Prompt instructions for each agent can also be customized in `skills/parse.md`, `skills/plan.md`, `skills/tailor.md`, and `skills/verify.md`.
 
 <details>
-<summary>Environment variables</summary>
+<summary>All environment variables</summary>
 
 | Variable | Purpose |
 |----------|---------|
@@ -40,13 +70,16 @@ Fill in `.env` (minimum: `LLM_API_KEY`, `LLM_MODEL`, `DISCORD_BOT_TOKEN`) and pu
 | `LLM_MODEL` | Fast model (`parse`, fallback for thinking nodes) |
 | `LLM_THINKING_MODEL` | Optional reasoning model for `plan`, `tailor`, `verify` |
 | `LLM_REASONING_EFFORT` | Optional effort level (`low`, `medium`, `high`) |
+| `LLM_<AGENT>_MODEL` | Override model for one agent (`PARSE`, `PLAN`, `TAILOR`, `VERIFY`) |
+| `LLM_<AGENT>_REASONING_EFFORT` | Override reasoning effort (`low`, `medium`, `high`, `off`) for one agent |
+| `LLM_<AGENT>_BASE_URL` / `LLM_<AGENT>_API_KEY` | Optional custom endpoint and API key for one agent |
 | `AGENT_MAX_REVISIONS` | Max automatic `verify → tailor` retries (default `2`) |
 | `DISCORD_BOT_TOKEN` / `DISCORD_CHANNEL_ID` | Discord bot token and optional channel lock |
 | `MANTA_DATA_DIR` / `OUTPUT_DIR` / `MASTER_CV_PATH` | Host mount root (`.`), output dir (`outputs`), CV path (`master_cv.md`) |
 
 </details>
 
-### 3. Run
+### 4. Run
 ```bash
 docker compose up --build -d   # start bot
 docker compose logs -f         # view logs
@@ -55,10 +88,10 @@ docker compose down            # stop
 After editing `.env`, `master_cv.md`, or `cv_guidelines.md`: `docker compose up -d --force-recreate`.  
 After editing code or `skills/*.md`: `docker compose up -d --build`.
 
-### 4. Use
-- **Discord:** run `/cvforge` with a JD URL and/or file, then **Approve** (exports `cv.pdf`), **Request changes** (revise loop), or **Reject**.
-- **CLI:** `python cli.py --urls "https://example.com/job"`
-- **Another person's CV:** supply both their CV and the JD (`cv_file` in Discord or `--cv path/to/cv.md` in CLI). Never reuse `master_cv.md`. Drafts save under `outputs/<cv-filename>/`.
+### 5. Use
+- **Discord — your CV:** `/cvforge` with a JD URL and/or JD file → **Approve** (PDF), **Request changes**, or **Reject**.
+- **Discord — uploaded CV:** `/cvcook` with **cv_file** + JD (URL and/or file). Does not use `master_cv.md` or your guidelines. Drafts under `outputs/<cv-filename>/`.
+- **CLI:** `python cli.py --urls "https://example.com/job"` or `--cv path/to/cv.md` for another source CV.
 
 ## Architecture Versions
 
