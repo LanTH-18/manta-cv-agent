@@ -71,10 +71,6 @@ After editing code or `skills/*.md`: `docker compose up -d --build`.
 | **v2.0** | Docker deployment, pluggable OpenAI-compatible LLM, centralized `skills/*.md` prompts with frontmatter, per-job output caching. |
 | **v1.0** | Initial Manta CV Agent: LangGraph scrape → parse → tailor pipeline, WeasyPrint PDF export, Discord `/cvforge` approval flow. |
 
-## Owner Auto-Merge
-
-Pushes by `LanTH-18` to non-`main` branches trigger `.github/workflows/owner-merge-to-main.yml` to open and squash-merge a PR into `main`.
-
 ## License
 
 MIT
