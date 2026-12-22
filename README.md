@@ -4,32 +4,9 @@
 
 Tailors a CV to a job description using a factual **LangGraph** workflow. Facts come strictly from the supplied CV; the agent never invents employers, dates, titles, or metrics.
 
-## Architecture (`v4.0`)
+## High-level design
 
-```mermaid
-flowchart LR
-    U["Discord /cvforge<br/>or cli.py"] --> P["pipeline.py"]
-    P --> I["intake<br/>scrape / load JD"]
-    I --> PA["parse<br/>fast LLM"]
-    PA --> S{"select_jd<br/>cached?"}
-    S -- "hit" --> O["outputs/&lt;job&gt;/<br/>cv.md · gaps.json · trace.json"]
-    S -- "miss" --> PL["plan<br/>thinking LLM"]
-    PL --> T["tailor<br/>thinking LLM + CV"]
-    T --> V["verify<br/>PDF &le; 2p + thinking critic"]
-    V -- "retry &le; max_revisions" --> T
-    V -- "pass" --> O
-    O --> H{"Review"}
-    H -- "Approve" --> PDF["cv.pdf<br/>WeasyPrint"]
-    H -- "Request changes" --> T
-```
-
-| Path | Role |
-|------|------|
-| `pipeline.py` | Shared facade for Discord & CLI: cache, graph execution, revisions, draft output. |
-| `agent/` | LangGraph state, graph wiring, and nodes (`intake`, `parse`, `plan`, `tailor`, `verify`). |
-| `discord_bot.py` / `cli.py` | Interfaces: `/cvforge` + Approve / Request changes / Reject, or terminal + `privacy-check`. |
-| `tools/` | Thinking-aware OpenAI-compatible client (`llm.py`), scraper, WeasyPrint PDF/page check, privacy guard. |
-| `skills/*.md` | Prompt bodies (`parse`, `plan`, `tailor`, `verify`, `guidelines`, `json_reply`). Frontmatter is notes only. |
+You send a job description (URL or file) via **Discord** (`/cvforge`) or the **CLI**. The app reuses an existing draft for the same company/role when one is already on disk; otherwise it scrapes or loads the JD, matches it against your CV facts, and runs a **Plan → Tailor → Verify** loop (automatic retries up to `AGENT_MAX_REVISIONS`). Outputs land in `outputs/<company-role>/` as markdown, a gap report, and an optional trace; **Approve** in Discord exports a two-page **PDF**. **Request changes** runs another tailor/verify pass with your feedback. Prompts live in `skills/`; orchestration is **LangGraph** under `agent/`.
 
 ## Privacy
 
@@ -85,7 +62,7 @@ After editing code or `skills/*.md`: `docker compose up -d --build`.
 
 ## Architecture Versions
 
-> **Policy:** Bump the version and update the diagram + changelog below on every architecture change.
+> **Policy:** Bump the version and add a row below on every architecture change.
 
 | Version | Highlights |
 |---------|------------|
