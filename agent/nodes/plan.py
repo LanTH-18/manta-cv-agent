@@ -2,19 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 from agent.state import AgentState
 from schemas import ParsedJD, TailorPlan, TraceEntry
+from tools.gap_closing import ground_plan
 from tools.llm import chat_json_traced
-from tools.prompts import load_cv_guidelines, render_guidelines_block, render_skill
-
-
-def _guidelines_text(state: AgentState) -> str:
-    raw = state.get("guidelines")
-    if raw is None:
-        raw = load_cv_guidelines(state.get("guidelines_path"))
-    block = render_guidelines_block(raw)
-    return ("\n\n" + block + "\n") if block else ""
+from tools.prompts import guideline_prompt, render_skill
 
 
 async def plan_node(state: AgentState) -> dict:
@@ -22,12 +16,12 @@ async def plan_node(state: AgentState) -> dict:
     jd = ParsedJD.model_validate(state["current_jd"])
     prompt = render_skill(
         "plan",
-        guidelines_block=_guidelines_text(state),
-        jd_json=jd.model_dump_json(),
-        cv=state["cv"],
+        gap_closing=render_skill("gap_closing"),
+        guidelines_block=guideline_prompt(state),
     )
-    result = await asyncio.to_thread(chat_json_traced, prompt, role="thinking", agent="plan")
-    plan = TailorPlan.model_validate(result.data)
+    payload = json.dumps({"jd": jd.model_dump(), "source_cv": state["cv"]}, ensure_ascii=False)
+    result = await asyncio.to_thread(chat_json_traced, prompt, payload, role="thinking", agent="plan")
+    plan = ground_plan(TailorPlan.model_validate(result.data), jd, state["cv"])
     trace = list(state.get("trace") or [])
     trace.append(
         TraceEntry(
@@ -36,11 +30,9 @@ async def plan_node(state: AgentState) -> dict:
             role=result.role,
             revision=0,
             duration_ms=result.duration_ms,
-            reasoning=result.reasoning,
             summary=(
-                f"Prioritized {len(plan.priority_requirements)} reqs, "
-                f"{len(plan.selected_evidence)} evidence items, "
-                f"{len(plan.explicit_gaps)} gaps"
+                f"Checked {len(plan.matches)} requirements, "
+                f"{sum(m.status != 'matched' for m in plan.matches)} need more evidence"
             ),
         ).model_dump(mode="json")
     )

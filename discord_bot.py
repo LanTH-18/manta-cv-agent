@@ -13,9 +13,9 @@ from discord import app_commands
 from dotenv import load_dotenv
 
 from pipeline import default_output_dir, read_default_cv, revise_tailor, run_tailor
-from tools.output_layout import default_resume_pdf_basename, resume_basename_from_cv_filename
+from tools.output_layout import default_resume_pdf_basename, resume_basename_from_cv_filename, upload_output_dir
 from tools.jd_loader import load_jd_file
-from tools.pdf_exporter import MAX_PAGES, export_pdf
+from tools.pdf_exporter import MAX_PAGES
 from tools.privacy import require_host_storage
 
 _DISCORD_MSG_LIMIT = 2000
@@ -42,10 +42,9 @@ async def _deny_channel(interaction: discord.Interaction) -> bool:
 
 def _draft_files(paths: dict) -> list[discord.File]:
     files = [discord.File(paths["md"])]
-    if paths["report"].is_file():
-        files.append(discord.File(paths["report"]))
-    if paths["pdf"].is_file():
-        files.append(discord.File(paths["pdf"]))
+    for name in ("report", "guide", "pdf"):
+        if paths[name].is_file():
+            files.append(discord.File(paths[name]))
     return files
 
 
@@ -57,45 +56,32 @@ def _verify_line(item: dict) -> str:
     revs = item.get("revisions") or 0
     if critique.get("passed"):
         return f"Verified: {pages}/{MAX_PAGES} pages · {revs} self-revision(s)\n"
-    issues = len(critique.get("fix_instructions") or [])
-    return f"Review needed: {pages}/{MAX_PAGES} pages · {issues} open check(s) after {revs} revision(s)\n"
+    fixes = critique.get("fix_instructions") or []
+    first = fixes[0][:220] if fixes else "Review the draft against the source."
+    return f"Review needed: {pages}/{MAX_PAGES} pages · {first}\n"
 
 
-def _draft_message(mention: str, item: dict) -> tuple[str, bool]:
+def _draft_message(mention: str, item: dict) -> str:
     paths = item["paths"]
     cached = bool(item.get("cached"))
     pdf_ready = paths["pdf"].is_file()
     who = f"{item['company']} · {item['role']}"
     verify_note = _verify_line(item)
-    if cached:
-        header = (
-            f"{mention} **Already on file — {who}**\n"
-            f"Reusing the saved CV in `{paths['folder']}` (not regenerated).\n"
-            f"{verify_note}\n```markdown\n"
-        )
-        footer = (
-            "```\nGap report and PDF attached. "
-            "Use **Request changes** to revise, or remove the folder to regenerate."
-            if pdf_ready
-            else "```\nGap report attached. **Approve** to export PDF, or **Request changes** to revise."
-        )
-    else:
-        header = (
-            f"{mention} **Tailored CV — {who}**\n"
-            f"Saved under `{paths['folder']}`\n"
-            f"{verify_note}\n```markdown\n"
-        )
-        footer = (
-            "```\nGap report"
-            + (" and PDF attached." if pdf_ready else " attached. **Approve** to export PDF.")
-            + " **Request changes** to revise, or **Reject** to discard."
-        )
+    label = "Saved draft" if cached else "Tailored CV"
+    matches = item["gap_report"]["matches"]
+    remaining = sum(row["status"] != "matched" for row in matches)
+    header = (
+        f"{mention} **{label} — {who[:180]}**\n{verify_note}"
+        f"{remaining}/{len(matches)} requirements need more evidence. See `gap_closing.md`.\n"
+        "```markdown\n"
+    )
+    footer = "```\n" + ("PDF attached." if pdf_ready else "PDF withheld until verification passes.")
+    footer += " **Request changes** to revise."
     body = item["markdown"]
     max_body = _DISCORD_MSG_LIMIT - len(header) - len(footer) - 40
     if len(body) > max_body:
         body = body[: max(0, max_body)] + "\n\n… _(continued in attached cv.md)_"
-    show_buttons = True
-    return header + body + footer, show_buttons
+    return header + body + "\n" + footer
 
 
 def _store_pending(key: str, mention: str, item: dict) -> None:
@@ -116,9 +102,7 @@ def _store_pending(key: str, mention: str, item: dict) -> None:
         "guidelines": item.get("guidelines") or "",
         "plan": item.get("plan"),
         "mention": mention,
-        "resume_pdf_basename": item.get("resume_pdf_basename")
-        or (item.get("paths") or {}).get("pdf_basename")
-        or default_resume_pdf_basename(),
+        "resume_pdf_basename": item["resume_pdf_basename"],
     }
 
 
@@ -164,15 +148,15 @@ class RevisionModal(discord.ui.Modal, title="Request CV changes"):
             new_key = f"{interaction.id}:{revised['paths']['folder']}"
             pending.pop(self.key, None)
             _store_pending(new_key, item["mention"], revised)
-            text, show_buttons = _draft_message(item["mention"], revised)
             await interaction.followup.send(
-                text,
+                _draft_message(item["mention"], revised),
                 files=_draft_files(revised["paths"]),
-                view=ApprovalView(new_key) if show_buttons else None,
+                view=ApprovalView(new_key),
             )
         except Exception as exc:
             await interaction.followup.send(
-                f"CVForge could not revise this draft: `{type(exc).__name__}: {exc}`"
+                f"Could not revise this draft ({type(exc).__name__}). Check the input and try again.",
+                ephemeral=True,
             )
 
 
@@ -180,8 +164,19 @@ class ApprovalView(discord.ui.View):
     def __init__(self, key: str):
         super().__init__(timeout=86400)
         self.key = key
+        self.approve.disabled = not pending[key]["pdf"].is_file()
 
-    @discord.ui.button(label="Approve and export PDF", style=discord.ButtonStyle.success)
+    async def on_timeout(self):
+        pending.pop(self.key, None)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        item = pending.get(self.key)
+        if item and item["mention"] == interaction.user.mention:
+            return True
+        await interaction.response.send_message("This draft has expired or belongs to another user.", ephemeral=True)
+        return False
+
+    @discord.ui.button(label="Approve PDF", style=discord.ButtonStyle.success)
     async def approve(self, interaction: discord.Interaction, button: discord.ui.Button):
         item = pending.pop(self.key, None)
         if not item:
@@ -190,9 +185,11 @@ class ApprovalView(discord.ui.View):
             )
             return
         try:
-            export_pdf(item["markdown"], item["pdf"])
+            if not item["pdf"].is_file() or item["md"].read_text(encoding="utf-8") != item["markdown"]:
+                await interaction.response.send_message("This draft changed. Review the latest version.", ephemeral=True)
+                return
             await interaction.response.send_message(
-                f"{item['mention']} PDF exported to `{item['folder']}`",
+                f"{item['mention']} Approved PDF",
                 files=[discord.File(item["pdf"]), discord.File(item["md"])],
             )
         except Exception as exc:
@@ -212,7 +209,7 @@ class ApprovalView(discord.ui.View):
     async def reject(self, interaction: discord.Interaction, button: discord.ui.Button):
         pending.pop(self.key, None)
         await interaction.response.send_message(
-            "Draft discarded. Submit the JD link or file again whenever you want a fresh run.",
+            "Review closed. Saved files were not deleted.",
             ephemeral=True,
         )
 
@@ -242,16 +239,17 @@ async def _run_and_reply(
     out_root: Path,
     guidelines: str | None,
     url_list: list[str],
-    jd_files: list[dict],
+    jd_file: discord.Attachment | None,
     resume_pdf_basename: str,
 ) -> None:
-    await interaction.response.defer(thinking=True)
+    if not interaction.response.is_done():
+        await interaction.response.defer(thinking=True)
     try:
         mention = interaction.user.mention
         results = await run_tailor(
             cv_text,
             urls=url_list,
-            jd_files=jd_files,
+            jd_files=await _jd_file_payload(jd_file),
             output_dir=out_root,
             guidelines=guidelines,
             resume_pdf_basename=resume_pdf_basename,
@@ -260,15 +258,15 @@ async def _run_and_reply(
             paths = item["paths"]
             key = f"{interaction.id}:{paths['folder']}"
             _store_pending(key, mention, item)
-            text, show_buttons = _draft_message(mention, item)
             await interaction.followup.send(
-                text,
+                _draft_message(mention, item),
                 files=_draft_files(paths),
-                view=ApprovalView(key) if show_buttons else None,
+                view=ApprovalView(key),
             )
     except Exception as exc:
         await interaction.followup.send(
-            f"Could not complete this request: `{type(exc).__name__}: {exc}`"
+            f"Could not complete this request ({type(exc).__name__}). Try attaching a complete JD file.",
+            ephemeral=True,
         )
 
 
@@ -295,7 +293,6 @@ async def cvforge(
         cv_text = read_default_cv()
         out_root = default_output_dir()
         guidelines = None
-        jd_files = await _jd_file_payload(jd_file)
     except FileNotFoundError as exc:
         await interaction.response.send_message(str(exc), ephemeral=True)
         return
@@ -306,7 +303,7 @@ async def cvforge(
         out_root=out_root,
         guidelines=guidelines,
         url_list=url_list,
-        jd_files=jd_files,
+        jd_file=jd_file,
         resume_pdf_basename=default_resume_pdf_basename(),
     )
 
@@ -335,15 +332,14 @@ async def cvcook(
             ephemeral=True,
         )
         return
+    await interaction.response.defer(thinking=True)
     cv_text, cv_err = await _read_uploaded_cv(cv_file)
     if cv_err:
-        await interaction.response.send_message(f"Could not read CV file: {cv_err}", ephemeral=True)
+        await interaction.followup.send(f"Could not read CV file: {cv_err}", ephemeral=True)
         return
     assert cv_text is not None
-    stem = Path(cv_file.filename or "other-cv").stem or "other-cv"
-    out_root = default_output_dir() / stem
+    out_root = upload_output_dir(default_output_dir(), cv_file.filename or "upload", cv_text)
     guidelines = ""
-    jd_files = await _jd_file_payload(jd_file)
     pdf_base = resume_basename_from_cv_filename(cv_file.filename or "upload")
     await _run_and_reply(
         interaction,
@@ -351,7 +347,7 @@ async def cvcook(
         out_root=out_root,
         guidelines=guidelines,
         url_list=url_list,
-        jd_files=jd_files,
+        jd_file=jd_file,
         resume_pdf_basename=pdf_base,
     )
 

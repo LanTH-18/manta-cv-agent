@@ -13,12 +13,12 @@ class AgentState(TypedDict, total=False):
     cv: str
     guidelines: str
     guidelines_path: str
-    output_dir: str
     max_revisions: int
 
     # Batch tracking across 1..N JDs
     raw_pages: list[dict]
     jds: list[dict]
+    parse_traces: list[dict]
     current_index: int
     outputs: list[dict]
 

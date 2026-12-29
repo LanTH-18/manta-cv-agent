@@ -1,5 +1,7 @@
 """Pydantic shapes for JD parse, tailoring plan, verification critique, and CV output."""
-from pydantic import BaseModel, Field
+from typing import Literal
+
+from pydantic import BaseModel, Field, StrictBool, field_validator
 
 
 class ParsedJD(BaseModel):
@@ -11,13 +13,21 @@ class ParsedJD(BaseModel):
     summary: str = ""
     requirements: list[str] = Field(default_factory=list)
 
+    @field_validator("requirements")
+    @classmethod
+    def distinct_requirements(cls, values: list[str]) -> list[str]:
+        return list(dict.fromkeys(value.strip() for value in values if value.strip()))
+
 
 class RequirementMatch(BaseModel):
     """One JD requirement compared against the source CV."""
 
     requirement: str
     evidence: list[str] = Field(default_factory=list)
-    status: str = "gap"  # matched, partial, or gap
+    status: Literal["matched", "partial", "gap"] = "gap"
+    missing: str = ""
+    question: str = ""
+    next_step: str = ""
 
 
 class MatchReport(BaseModel):
@@ -32,8 +42,7 @@ class TailorPlan(BaseModel):
 
     target_positioning: str = ""
     priority_requirements: list[str] = Field(default_factory=list)
-    selected_evidence: list[str] = Field(default_factory=list)
-    explicit_gaps: list[str] = Field(default_factory=list)
+    matches: list[RequirementMatch]
     drop_for_space: list[str] = Field(default_factory=list)
     structure_notes: list[str] = Field(default_factory=list)
 
@@ -41,7 +50,7 @@ class TailorPlan(BaseModel):
 class Critique(BaseModel):
     """Result of the verify node (deterministic checks + fact-grounding critic)."""
 
-    passed: bool = True
+    passed: StrictBool
     page_count: int = 0
     unsupported_claims: list[str] = Field(default_factory=list)
     missing_sections: list[str] = Field(default_factory=list)
@@ -56,7 +65,6 @@ class TraceEntry(BaseModel):
     role: str = ""
     revision: int = 0
     duration_ms: int = 0
-    reasoning: str = ""
     summary: str = ""
 
 

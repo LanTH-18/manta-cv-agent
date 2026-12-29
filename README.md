@@ -1,20 +1,30 @@
 # Manta CV Agent
 
-> **Current Architecture:** `v4.0` — Agentic Plan → Tailor → Verify loop with thinking-model routing.
+> **Current Architecture:** `v4.1` — Evidence-based tailoring and gap coaching.
 
-Tailors a CV to a job description using a factual **LangGraph** workflow. Facts come strictly from the supplied CV; the agent never invents employers, dates, titles, or metrics.
+Turn a CV and a job description into a focused résumé and a separate plan for closing skill or evidence gaps. Review every claim before applying.
 
 ## High-level design
 
-You send a job description (URL or file) via **Discord** (`/cvforge`) or the **CLI**. The app reuses an existing draft for the same company/role when one is already on disk; otherwise it scrapes or loads the JD, matches it against your CV facts, and runs a **Plan → Tailor → Verify** loop (automatic retries up to `AGENT_MAX_REVISIONS`). Outputs land in `outputs/<company-role>/` as markdown, a gap report, and an optional trace; **Approve** in Discord exports a two-page **PDF**. **Request changes** runs another tailor/verify pass with your feedback. Prompts live in `skills/`; orchestration is **LangGraph** under `agent/`.
+LangGraph parses the posting, ranks requirements and checks quoted evidence against the source CV. The writer highlights relevant work; the reviewer checks claims and relevance. Drafts that fail layout or review get up to `AGENT_MAX_REVISIONS` corrections. Only passing drafts get a PDF (at most two A4 pages).
+
+## Using the gap report
+
+Each job folder contains `cv.md`, `gaps.json`, `gap_closing.md` and `trace.json`. Submit only the reviewed résumé, not the coaching files.
+
+- **Matched:** the planner found supporting evidence. Check that it proves the full requirement.
+- **Partial:** use the documented work, without claiming an unproven tool, duration or level of ownership.
+- **Gap:** evidence is missing. Start with the first question in `gap_closing.md`. If you have a real example, add it to the source CV and rerun. Otherwise try the suggested exercise or credential check. Practice is not employment history.
+
+The gap skill runs inside planning, without a separate model call. [Customize the prompts](skills/README.md).
 
 ## Privacy
 
-Personal data stays on the **host** (gitignored, never baked into Docker): `.env`, `master_cv.md`, `cv_guidelines.md`, `outputs/`, `mycv/`.
+Keep `.env`, `master_cv.md`, `cv_guidelines.md`, `outputs/` and `mycv/` on the host and out of Git and the Docker image.
 
 - Docker runs with a **read-only root**, mounting data from `MANTA_DATA_DIR` (default `.`).
 - The bot **refuses to start** if mounts are missing. Verify anytime: `python cli.py privacy-check`.
-- During a run, only the active JD and CV text are sent to your configured LLM provider and Discord channel.
+- Configured LLM providers receive the relevant inputs, including CV text, JD, preferences and feedback. Discord replies include drafts and gap reports. Use a restricted channel, especially for the master CV command.
 
 ## Preparation & Setup
 
@@ -25,15 +35,16 @@ Personal data stays on the **host** (gitignored, never baked into Docker): `.env
 
 ### 2. Local files
 ```bash
-cp .env.example .env
-cp master_cv.example.md master_cv.md
-cp cv_guidelines.example.md cv_guidelines.md
+cp -n .env.example .env
+cp -n master_cv.example.md master_cv.md
+cp -n cv_guidelines.example.md cv_guidelines.md
+mkdir -p outputs
 ```
-Fill in `.env` and put your real career facts in `master_cv.md`.
+Replace template prompts with verified facts in `master_cv.md`. Include dates, personal contributions, tools and outcomes together for each project. Edit `cv_guidelines.md` for style.
 
 ### 3. Agentic configuration (`.env`)
 
-**Easiest (1 model):** set only `LLM_MODEL` and leave `LLM_THINKING_MODEL` blank — all nodes (`parse`, `plan`, `tailor`, `verify`) reuse `LLM_MODEL` with `AGENT_MAX_REVISIONS=2` by default:
+**One model:** leave `LLM_THINKING_MODEL` blank. All four stages use the same model. The Discord token is only needed for the bot.
 ```env
 LLM_API_KEY=your-key
 LLM_BASE_URL=https://your-provider/v1   # omit for OpenAI directly
@@ -59,7 +70,7 @@ LLM_TAILOR_REASONING_EFFORT=high
 LLM_VERIFY_REASONING_EFFORT=low
 # Optional per-agent provider: LLM_<AGENT>_BASE_URL and LLM_<AGENT>_API_KEY
 ```
-Prompt instructions for each agent can also be customized in `skills/parse.md`, `skills/plan.md`, `skills/tailor.md`, and `skills/verify.md`.
+Set both endpoint and key when switching providers. The gap skill shares `LLM_PLAN_MODEL`.
 
 <details>
 <summary>All environment variables</summary>
@@ -75,23 +86,26 @@ Prompt instructions for each agent can also be customized in `skills/parse.md`, 
 | `LLM_<AGENT>_BASE_URL` / `LLM_<AGENT>_API_KEY` | Optional custom endpoint and API key for one agent |
 | `AGENT_MAX_REVISIONS` | Max automatic `verify → tailor` retries (default `2`) |
 | `DISCORD_BOT_TOKEN` / `DISCORD_CHANNEL_ID` | Discord bot token and optional channel lock |
+| `RESUME_PDF_BASENAME` | Filename without `.pdf` for master CV exports |
 | `MANTA_DATA_DIR` / `OUTPUT_DIR` / `MASTER_CV_PATH` | Host mount root (`.`), output dir (`outputs`), CV path (`master_cv.md`) |
 
 </details>
 
 ### 4. Run
 ```bash
-docker compose up --build -d   # start bot
-docker compose logs -f         # view logs
-docker compose down            # stop
+docker compose build bot
+docker compose run --rm cli privacy-check
+docker compose up -d bot
+docker compose logs -f bot
 ```
-After editing `.env`, `master_cv.md`, or `cv_guidelines.md`: `docker compose up -d --force-recreate`.  
-After editing code or `skills/*.md`: `docker compose up -d --build`.
+Stop with `docker compose down`. After `.env` or CV file changes, run `docker compose up -d --force-recreate`. Rebuild code with `docker compose up -d --build`. Mounted prompt edits apply on the next run.
 
 ### 5. Use
-- **Discord — your CV:** `/cvforge` with a JD URL and/or JD file → **Approve** (PDF), **Request changes**, or **Reject**.
-- **Discord — uploaded CV:** `/cvcook` with **cv_file** + JD (URL and/or file). Does not use `master_cv.md` or your guidelines. Drafts under `outputs/<cv-filename>/`.
-- **CLI:** `python cli.py --urls "https://example.com/job"` or `--cv path/to/cv.md` for another source CV.
+- **Discord — master CV:** `/cvforge` with a JD URL or file. Review the PDF, **Request changes** or **Reject**. Reject closes review without deleting files.
+- **Discord — uploaded CV:** `/cvcook` with `cv_file` and JD. Uses only the upload, without owner guidelines. Different CVs with the same name get separate folders under `outputs/<filename>/<content-id>/`.
+- **CLI:** `docker compose run --rm cli --urls "https://example.com/job"` or locally `python cli.py --cv path/to/cv.md --urls "https://example.com/job"`.
+
+Verified URL results are reused when the source, guidelines, prompts and model settings match. If the posting changes at the same URL, upload the new JD as a file. File inputs are always reprocessed.
 
 ## Architecture Versions
 
@@ -99,6 +113,7 @@ After editing code or `skills/*.md`: `docker compose up -d --build`.
 
 | Version | Highlights |
 |---------|------------|
+| **v4.1** | Source-checked quotes, gap-closing guide, input-aware caching, isolated uploads and verified-only PDF export. |
 | **v4.0** | Modular `agent/` LangGraph (`intake → parse → plan → tailor ↔ verify`), thinking-model routing (`LLM_THINKING_MODEL`), WeasyPrint ≤ 2-page verification, critic self-correction loop, `trace.json`, and human revision flow (**Request changes** modal / CLI). Removed multi-profile store; single host `master_cv.md` + explicit per-run CV override. |
 | **v3.0** | Privacy-hardened host mounts (`MANTA_DATA_DIR`), read-only container root, `privacy-check`, slimmed Docker image (dropped LangChain). |
 | **v2.0** | Docker deployment, pluggable OpenAI-compatible LLM, centralized `skills/*.md` prompts with frontmatter, per-job output caching. |

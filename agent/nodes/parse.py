@@ -12,11 +12,13 @@ from tools.prompts import render_skill
 async def parse_node(state: AgentState) -> dict:
     """Extract structured ParsedJD objects from raw scraped/loaded pages."""
     jds: list[dict] = []
-    trace: list[dict] = list(state.get("trace") or [])
+    trace: list[dict] = []
+    prompt = render_skill("parse")
     for page in state.get("raw_pages") or []:
-        prompt = render_skill("parse", jd_markdown=page["markdown"])
-        result = await asyncio.to_thread(chat_json_traced, prompt, role="fast", agent="parse")
+        result = await asyncio.to_thread(chat_json_traced, prompt, page["markdown"], role="fast", agent="parse")
         jd = ParsedJD.model_validate({**result.data, "url": page["url"]})
+        if not jd.requirements:
+            raise ValueError("No job requirements found. Upload the complete job description as a file.")
         jds.append(jd.model_dump(mode="json"))
         trace.append(
             TraceEntry(
@@ -24,8 +26,7 @@ async def parse_node(state: AgentState) -> dict:
                 model=result.model,
                 role=result.role,
                 duration_ms=result.duration_ms,
-                reasoning=result.reasoning,
                 summary=f"Parsed {jd.company} — {jd.role} ({len(jd.requirements)} requirements)",
             ).model_dump(mode="json")
         )
-    return {"jds": jds, "trace": trace}
+    return {"jds": jds, "parse_traces": trace}

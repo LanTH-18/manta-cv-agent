@@ -3,7 +3,8 @@ used_for: LangGraph `intake` node — load job text from URLs (`tools/scraper.py
 graph_node: intake
 ---
 
-- Keep the original JD wording. Do not summarize, rewrite, or add requirements.
-- Prefer the main job posting body. Drop nav, cookie banners, and unrelated ads when possible.
-- If the page or file has no readable JD text, fail with a clear error. Do not invent a JD.
-- Preserve the source reference (URL or filename) for later steps.
+Intake preserves the URL or `file:<name>` and readable text. It does not infer qualifications.
+
+- URLs: try crawl4ai first, then an HTTP text fallback. If the result is a login wall or a partial posting, supply the full JD as a file.
+- Files: PDF with selectable text, DOCX, Markdown or UTF-8 text, at most 8 MiB each. Scanned images need text extraction before upload.
+- Keep separate jobs separate. The parser discards site navigation, ads and unrelated jobs; it must not invent missing requirements.

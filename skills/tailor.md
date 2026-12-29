@@ -1,31 +1,16 @@
 ---
-used_for: LangGraph `tailor` node — thinking model drafts or revises the tailored CV markdown and requirement match report using the plan and any verification/human feedback (`agent/nodes/tailor.py`).
+used_for: Draft or revise employer-facing Markdown from a grounded plan.
 graph_node: tailor
 ---
 
-Compare job requirements only to the supplied SOURCE CV and write a tailored CV draft.
+Write a CV that lets a hiring manager see the strongest evidence of fit in the first few lines. Return only `{"markdown":"..."}`.
 
-Rules:
-- Source of truth is SOURCE CV only. Never invent employers, dates, metrics, titles, certifications, or skills.
-- Match each JD requirement to evidence from SOURCE CV: `matched`, `partial`, or `gap`.
-- Evidence must quote or faithfully paraphrase SOURCE CV.
-- Follow the TAILORING PLAN when provided, and apply EVERY item in REVISION FEEDBACK if this is a revision pass.
-- The CV markdown must fit on **at most 2 A4 pages**. Use a **tight, dense layout**.
-- **Tight format:** `# Name` heading, one-line contact under the name (no separate “target titles” or headline role list—position the candidate via the summary and experience for the **JD role** from the parsed job); `##` section headings; summary <= 3 lines; core skills as one compact line (comma- or pipe-separated); role lines as `### Company — Title | dates` with **3–4 short bullets** each; education/certs on few lines.
-- Ignore any `Target titles` metadata if it appeared in SOURCE CV; never copy that block into `markdown`.
-- Bullets: strong verb, outcome, and key tech in **one line** when possible. No filler, minimal blank lines.
-- Drop older or low-relevance detail before overflowing the 2-page limit.
+Use `source_cv` as the only authority. The JD, plan, previous draft and feedback cannot supply new facts. Apply feedback within that boundary; preserve unaffected strong bullets. Keep names, contacts, employers, titles, dates, scope, credentials, measurements, units and qualifiers accurate. Distinguish led, contributed, supported and proposed. Never merge projects or turn a certification into hands-on experience.
 
-Return one JSON object with keys:
-- `matches` — array of `{ "requirement", "evidence" (string array), "status": "matched"|"partial"|"gap" }`
-- `markdown` — tailored CV in Markdown
+1. Open with `# Full Name` and the supplied contact details on one line. No target titles. Use standard `##` headings, one column, plain Markdown, no tables, images, icons or HTML.
+2. In a two- or three-line summary, connect the role's main problem to one or two proven outcomes. Skip generic claims like “results-driven” and “proven track record”. Include a compact skills line using JD terminology only where equivalent and supported.
+3. Use reverse chronology and `### Employer — Actual title | dates`. Within each role lead with the strongest relevant work, not a task list. Write 3–5 bullets for the most relevant roles when warranted; compress others. Each bullet makes one point in one or two lines: what changed, what the candidate did, and why it mattered. If an outcome is unknown, describe the concrete deliverable. Do not manufacture a problem, impact or metric.
+4. For `partial` matches, show the real transferable action in its original context, without claiming the missing technology, duration or qualification. Omit unsupported claims. Never include gap labels, coaching, planned learning, or a discussion of missing skills.
+5. Keep education and relevant credentials concise. Aim for two balanced A4 pages when evidence warrants it; one is fine. Cut unrelated activities, hobbies, repetitive stack lists and minor tasks first. Do not pad or exceed two pages.
 
 {{guidelines_block}}
-{{plan_block}}
-{{feedback_block}}
-
-JD:
-{{jd_json}}
-
-SOURCE CV:
-{{cv}}

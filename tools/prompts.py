@@ -30,10 +30,16 @@ def render_skill(name: str, **placeholders: str) -> str:
     body = skill_prompt_body(name)
     if not body:
         raise RuntimeError(f"Missing or empty skill prompt: skills/{name}.md")
-    rendered = body
-    for key, value in placeholders.items():
-        rendered = rendered.replace("{{" + key + "}}", value)
-    return rendered
+    # Substitute once: placeholder-like text inside supplied data stays literal.
+    return re.sub(r"{{(\w+)}}", lambda match: placeholders[match[1]], body)
+
+
+def guideline_prompt(state: dict) -> str:
+    # An explicit empty string means an uploaded CV. Never fall back to the owner's style.
+    raw = state.get("guidelines")
+    if raw is None:
+        raw = load_cv_guidelines(state.get("guidelines_path"))
+    return render_guidelines_block(raw)
 
 
 def render_guidelines_block(guidelines: str) -> str:

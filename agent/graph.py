@@ -1,22 +1,7 @@
-"""LangGraph wiring for Manta CV Agent.
-
-Main graph:
-    intake -> parse -> select_jd
-        ├── (cached folder) -> finalize_jd
-        └── (new job)       -> plan -> tailor -> verify
-                                         ▲         │
-                                         └─(retry)─┘
-                                                   └──(pass or max_revisions) -> finalize_jd
-    finalize_jd -> (more JDs?) -> select_jd | END
-
-Revision graph (used by Discord "Request changes" modal / CLI feedback):
-    tailor -> verify --(retry)--> tailor
-                  └──(pass or max_revisions) -> finalize_revision -> END
-"""
+"""Plan once per JD, reuse the evidence map through bounded writing and review."""
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
 from langgraph.graph import END, StateGraph
 
@@ -26,8 +11,6 @@ from agent.nodes.plan import plan_node
 from agent.nodes.tailor import tailor_node
 from agent.nodes.verify import verify_node
 from agent.state import AgentState
-from schemas import CVOutput, MatchReport, ParsedJD
-from tools.output_layout import try_load_existing
 
 
 def default_max_revisions() -> int:
@@ -39,41 +22,15 @@ def default_max_revisions() -> int:
 
 
 def select_jd_node(state: AgentState) -> dict:
-    """Pick the next parsed JD and check if an output folder already exists on disk."""
+    """Reset per-job state. Cache identity is checked once, before graph execution."""
     idx = state.get("current_index") or 0
     jds = state.get("jds") or []
     if idx >= len(jds):
         return {"current_jd": {}}
 
-    raw = jds[idx]
-    jd = ParsedJD.model_validate(raw)
-    out_root = Path(state.get("output_dir") or "outputs")
-    existing = try_load_existing(out_root, jd.company, jd.role)
-    if existing:
-        cached_item = (
-            CVOutput(
-                company=jd.company,
-                role=jd.role,
-                markdown=existing["markdown"],
-                gap_report=MatchReport.model_validate(existing["gap_report"]),
-            ).model_dump(mode="json")
-            | {"cached": True}
-        )
-        for extra in ("plan", "critique", "revisions", "trace"):
-            if extra in existing:
-                cached_item[extra] = existing[extra]
-        return {
-            "current_jd": raw,
-            "draft": cached_item,
-            "plan": existing.get("plan"),
-            "critique": existing.get("critique"),
-            "feedback": [],
-            "previous_markdown": "",
-            "revision": existing.get("revisions", 0),
-        }
-
     return {
-        "current_jd": raw,
+        "current_jd": jds[idx],
+        "trace": state["parse_traces"][idx:idx + 1],
         "plan": None,
         "draft": None,
         "critique": None,
@@ -83,37 +40,28 @@ def select_jd_node(state: AgentState) -> dict:
     }
 
 
-def _route_after_select(state: AgentState) -> str:
-    if not state.get("current_jd"):
-        return "done"
-    if (state.get("draft") or {}).get("cached"):
-        return "cached"
-    return "plan"
-
-
 def _route_after_verify(state: AgentState) -> str:
     critique = state.get("critique") or {}
     revision = state.get("revision") or 0
     max_rev = state.get("max_revisions")
     if max_rev is None:
         max_rev = default_max_revisions()
-    if not critique.get("passed", True) and revision < max_rev:
+    if not critique.get("passed") and revision < max_rev:
         return "retry"
     return "finalize"
 
 
 def _attach_metadata(state: AgentState) -> dict:
     draft = dict(state["draft"])
-    if not draft.get("cached"):
-        draft["plan"] = state.get("plan")
-        draft["critique"] = state.get("critique")
-        draft["revisions"] = state.get("revision") or 0
-        draft["trace"] = list(state.get("trace") or [])
+    draft["plan"] = state.get("plan")
+    draft["critique"] = state.get("critique")
+    draft["revisions"] = state.get("revision") or 0
+    draft["trace"] = list(state.get("trace") or [])
     return draft
 
 
 def finalize_jd_node(state: AgentState) -> dict:
-    """Append the completed (or cached) draft to outputs and advance the JD index."""
+    """Append the completed draft to outputs and advance the JD index."""
     outputs = list(state.get("outputs") or [])
     outputs.append(_attach_metadata(state))
     return {
@@ -148,11 +96,7 @@ def build_graph():
     graph.set_entry_point("intake")
     graph.add_edge("intake", "parse")
     graph.add_edge("parse", "select_jd")
-    graph.add_conditional_edges(
-        "select_jd",
-        _route_after_select,
-        {"cached": "finalize_jd", "plan": "plan", "done": END},
-    )
+    graph.add_edge("select_jd", "plan")
     graph.add_edge("plan", "tailor")
     graph.add_edge("tailor", "verify")
     graph.add_conditional_edges(
@@ -169,13 +113,18 @@ def build_graph():
 
 
 def build_revision_graph():
-    """Compile the human-feedback revision loop: tailor <-> verify -> finalize."""
+    """Reuse a current plan, or rebuild it for a legacy draft lacking matches."""
     graph = StateGraph(AgentState)
+    graph.add_node("plan", plan_node)
     graph.add_node("tailor", tailor_node)
     graph.add_node("verify", verify_node)
     graph.add_node("finalize_revision", finalize_revision_node)
 
-    graph.set_entry_point("tailor")
+    graph.set_conditional_entry_point(
+        lambda state: "tailor" if (state.get("plan") or {}).get("matches") else "plan",
+        {"plan": "plan", "tailor": "tailor"},
+    )
+    graph.add_edge("plan", "tailor")
     graph.add_edge("tailor", "verify")
     graph.add_conditional_edges(
         "verify",

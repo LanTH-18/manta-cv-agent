@@ -1,40 +1,31 @@
-# Your Name
+# [Full name]
 
-**Email:** you@example.com  
-**Phone:** …  
-**LinkedIn:** …  
-
----
+[Email] | [Phone] | [Portfolio or LinkedIn]
 
 ## Professional summary
 
-One paragraph: years of experience, domain, platforms, and what you are known for. Only verifiable facts you will reuse across applications.
-
----
+[Describe your actual responsibilities, domains and strengths. Only include experience durations you can verify.]
 
 ## Core skills
 
-- Skill or theme 1
-- Skill or theme 2
-
----
+- [Skill or tool]: [where, when and how you used it]
 
 ## Professional experience
 
-### Company — Title  
-**Month Year – Month Year**
+### [Employer] — [Actual title] | [Month Year – Month Year]
 
-- Achievement with metric where possible  
-- Technology and scope you owned  
+- [What problem did the team face? What did you personally design, build, support or lead?]
+- [Which tools did you use on this project? What was deployed, proposed or tested?]
+- [Who benefited? Include a measured outcome with units, baseline and time period only if documented.]
 
----
+## Independent projects
+
+- [Project and date] — [Working artifact, contribution and evidence. Label practice or coursework clearly.]
 
 ## Education
 
-**Degree** — Institution — **Year**
-
----
+[Exact degree] — [Institution] — [Year]
 
 ## Certifications and language
 
-- …  
+- [Credential, issuer and date, or language and tested proficiency]

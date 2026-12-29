@@ -3,27 +3,15 @@ used_for: LangGraph `plan` node — thinking model analyzes JD vs SOURCE CV and 
 graph_node: plan
 ---
 
-Analyze the job description against the supplied SOURCE CV and design a tailoring strategy before writing the CV.
+Plan a role-specific CV for a recruiter and hiring manager. `jd` sets priorities; `source_cv` is the only factual authority. Do not infer a title, duration, result, client, tool or credential. Do not combine achievements from different projects into a single causal claim.
 
-Rules:
-- Source of truth is SOURCE CV only. Never invent employers, dates, metrics, titles, certifications, or skills.
-- Rank the JD requirements from highest to lowest impact for this role.
-- Select only real evidence (projects, outcomes, tech stack, metrics) from SOURCE CV that supports those requirements.
-- Explicitly list requirements that have no evidence in SOURCE CV under `explicit_gaps` so the writer never fabricates them.
-- Plan what older or lower-relevance details to trim or drop so the final CV fits strictly within **2 A4 pages**.
+Return one object with:
+- `priority_requirements`: an ordered array of verbatim JD requirements. Put essential qualifications and core responsibilities ahead of preferences.
+- `matches`: the evidence map specified below.
+- `target_positioning`: one precise sentence about the candidate's strongest demonstrated fit, not a borrowed JD title.
+- `structure_notes`: short strings identifying the best two or three examples to lead with, each tied to its actual role. For transferable work, name the shared problem, action and documented result. If there is no measured outcome, use the deliverable. Keep coaching out of these notes.
+- `drop_for_space`: short strings naming unrelated projects, repeated skills and off-topic activities to omit. Protect the strongest relevant evidence, even from older roles. Budget at most two A4 pages.
 
-Return one JSON object with keys:
-- `target_positioning` — one concise sentence aligned with the **JD role** (from parsed job), not a generic title list from SOURCE CV
-- `priority_requirements` — array of top JD requirements in priority order
-- `selected_evidence` — array of concrete CV facts/bullets to emphasize first
-- `explicit_gaps` — array of JD requirements not supported by SOURCE CV
-- `drop_for_space` — array of lower-relevance items in SOURCE CV to shorten or omit to fit 2 A4 pages
-- `structure_notes` — array of short layout/ordering reminders for the writer
+{{gap_closing}}
 
 {{guidelines_block}}
-
-JD:
-{{jd_json}}
-
-SOURCE CV:
-{{cv}}

@@ -3,25 +3,10 @@ used_for: LangGraph `verify` node — thinking model audits a drafted CV against
 graph_node: verify
 ---
 
-Audit the DRAFT CV strictly against the SOURCE CV.
+Audit `draft` independently. `source_cv` is the only evidence. `matches` is a checklist, not proof. The renderer already checks length; do not estimate pages.
 
-Rules:
-- Every employer, job title, date range, location, metric, certification, degree, and named technology in DRAFT CV MUST be supported by SOURCE CV.
-- Honest rephrasing, summarizing, reordering, or omitting low-relevance items is ALLOWED and should NOT fail verification.
-- Mark `passed: false` ONLY if DRAFT CV introduces unsupported facts, inflated metrics, fabricated skills/employers/dates, or ignores required layout/feedback constraints.
-- Be concrete: every item in `unsupported_claims` must quote the problematic text in DRAFT CV and explain what is missing or contradicted in SOURCE CV.
-- Every item in `fix_instructions` must give a direct, actionable edit the writer can apply in one pass.
+1. Compare identity, contact details, employers, titles, dates, technologies, education and credentials. Check each metric's unit, baseline, qualifier and attribution. Flag switched projects, ownership inflation, invented causes or outcomes, and unsupported duration claims.
+2. Check partial and missing requirements especially closely. Reject implied proficiency from a related tool, practice described as production work, and qualifications copied from the JD. Allow truthful transferable stories, ordinary synonyms, reordered bullets and omission of unrelated material. A genuine gap alone is never a reason to fail.
+3. Check whether the strongest proven evidence for a central duty is visible near the top or in the relevant role. Flag a material omission only when you can point to the specific source example to use. Reject obvious filler, coaching notes, target-title lists, and missing essential contact or employment information. Do not demand stylistic churn.
 
-Return one JSON object with keys:
-- `passed` — boolean (`true` if factually grounded, `false` if any unsupported claim exists)
-- `unsupported_claims` — array of strings (empty if `passed` is `true`)
-- `fix_instructions` — array of concrete fixes (empty if `passed` is `true`)
-
-JD:
-{{jd_json}}
-
-SOURCE CV:
-{{cv}}
-
-DRAFT CV:
-{{draft_markdown}}
+Return `passed` (JSON boolean), `unsupported_claims` (strings quoting each offending phrase and why it is unsupported) and `fix_instructions` (specific mandatory edits, including a supported replacement or removal). Pass only with both arrays empty. Otherwise fail and give actionable fixes for the next draft.

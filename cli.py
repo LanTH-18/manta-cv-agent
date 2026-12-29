@@ -10,9 +10,9 @@ import typer
 from dotenv import load_dotenv
 
 from pipeline import default_cv_path, default_output_dir, read_default_cv, revise_tailor, run_tailor
-from tools.output_layout import default_resume_pdf_basename, resume_basename_from_cv_filename
+from tools.output_layout import default_resume_pdf_basename, resume_basename_from_cv_filename, upload_output_dir
 from tools.jd_loader import load_jd_file
-from tools.pdf_exporter import MAX_PAGES, export_pdf
+from tools.pdf_exporter import MAX_PAGES
 from tools.privacy import privacy_report, require_host_storage
 
 app = typer.Typer(help="Create fact-grounded, tailored CVs from a master CV and a JD.")
@@ -41,12 +41,15 @@ def _print_item(item: dict) -> None:
         typer.echo(f"Draft: {paths['md']}\nGap report: {paths['report']}")
         if paths["trace"].is_file():
             typer.echo(f"Trace: {paths['trace']}")
+    typer.echo(f"Gap-closing plan: {paths['guide']}")
     critique = item.get("critique") or {}
     if critique:
         pages = critique.get("page_count") or "?"
         revs = item.get("revisions") or 0
         status = "PASSED" if critique.get("passed") else "NEEDS REVIEW"
         typer.echo(f"Verify: {status} ({pages}/{MAX_PAGES} pages, {revs} self-revision(s))")
+        for fix in critique.get("fix_instructions", []):
+            typer.echo(f"  - {fix}")
 
 
 @app.command("privacy-check")
@@ -83,7 +86,7 @@ def main(
         if cv is not None:
             cv_text = _read_cv_file(cv)
             # Keep other people's drafts out of your default outputs/ folders.
-            out_root = output_dir or (default_output_dir() / cv.stem)
+            out_root = upload_output_dir(output_dir or default_output_dir(), cv.name, cv_text)
             guidelines = ""  # your cv_guidelines.md is for your CV only
             pdf_base = resume_basename_from_cv_filename(cv.name)
         else:
@@ -112,10 +115,8 @@ def main(
             paths = item["paths"]
             if paths["pdf"].is_file():
                 typer.echo(f"PDF: {paths['pdf']}")
-            if typer.confirm("Approve and re-export this CV as PDF?", default=False):
-                export_pdf(item["markdown"], paths["pdf"])
-                typer.echo(f"PDF: {paths['pdf']}")
-                break
+                if typer.confirm("Approve this PDF?", default=False):
+                    break
             if typer.confirm("Request changes and revise this draft?", default=False):
                 note = typer.prompt("Changes to apply")
                 jd = (item.get("gap_report") or {}).get("jd") or {
@@ -136,7 +137,7 @@ def main(
                     )
                 )
                 continue
-            typer.echo("PDF export skipped.")
+            typer.echo("Draft retained.")
             break
 
 

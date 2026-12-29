@@ -5,18 +5,21 @@ and supports human-in-the-loop revision without re-scraping or re-parsing.
 """
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import json
 import os
 from pathlib import Path
 
 from agent import default_max_revisions, get_graph, get_revision_graph
 from tools.cv_source import prepare_cv_for_agent
+from tools.llm import AGENT_NAMES, llm_model, llm_reasoning_effort
 from tools.output_layout import (
     cached_outputs_for_urls,
     default_resume_pdf_basename,
-    output_paths,
     write_draft_outputs,
 )
-from tools.prompts import load_cv_guidelines
+from tools.prompts import load_cv_guidelines, skill_prompt_body
 
 
 def default_cv_path() -> Path:
@@ -31,7 +34,37 @@ def read_default_cv() -> str:
     path = default_cv_path()
     if not path.is_file():
         raise FileNotFoundError(f"Master CV not found: {path}")
-    return prepare_cv_for_agent(path.read_text(encoding="utf-8"))
+    return path.read_text(encoding="utf-8")
+
+
+def _cache_key(cv: str, guidelines: str, limit: int) -> str:
+    """Invalidate old drafts on input or generation changes without persisting source text."""
+    skills = (*AGENT_NAMES, "gap_closing", "guidelines", "json_reply")
+    models = []
+    for name in AGENT_NAMES:
+        role = "fast" if name == "parse" else "thinking"
+        models.append((llm_model(role, name), llm_reasoning_effort(role, name)))
+    inputs = [cv, guidelines, limit, models, [skill_prompt_body(name) for name in skills]]
+    return hashlib.sha256(json.dumps(inputs, ensure_ascii=False).encode()).hexdigest()
+
+
+async def _prepare_output(
+    item: dict, root: Path, cv: str, guidelines: str, pdf_base: str, cache_key: str,
+) -> dict:
+    paths = item.get("paths") or await asyncio.to_thread(
+        write_draft_outputs, root, item, pdf_base, cache_key
+    )
+    # The PDF has been written; CLI and Discord only need its path.
+    item.pop("pdf_bytes", None)
+    return {
+        **item,
+        "cached": bool(item.get("cached")),
+        "paths": paths,
+        "out_root": root,
+        "cv_source": cv,
+        "guidelines": guidelines,
+        "resume_pdf_basename": pdf_base,
+    }
 
 
 async def run_tailor(
@@ -46,50 +79,41 @@ async def run_tailor(
     """Tailor one CV against one or more JDs. Reuses saved drafts when possible."""
     cv = prepare_cv_for_agent(cv)
     pdf_base = resume_pdf_basename or default_resume_pdf_basename()
-    urls = urls or []
+    if not cv:
+        raise ValueError("Provide a non-empty source CV.")
+    urls = list(dict.fromkeys(urls or []))
     jd_files = jd_files or []
+    if not urls and not jd_files:
+        raise ValueError("Provide a job URL or job description file.")
     out_root = Path(output_dir) if output_dir else default_output_dir()
     out_root.mkdir(parents=True, exist_ok=True)
     effective_guidelines = guidelines if guidelines is not None else load_cv_guidelines()
 
-    outputs: list[dict] | None = None
-    # URL-only requests can skip scrape/LLM when every JD URL is already on disk.
-    if urls and not jd_files:
-        outputs = cached_outputs_for_urls(out_root, urls)
-
-    if outputs is None:
+    limit = default_max_revisions() if max_revisions is None else max_revisions
+    cache_key = _cache_key(cv, effective_guidelines, limit)
+    hits = await asyncio.to_thread(cached_outputs_for_urls, out_root, urls, cache_key, pdf_base)
+    pending = [url for url in urls if url not in hits]
+    generated = []
+    if pending or jd_files:
         payload: dict = {
-            "urls": urls,
+            "urls": pending,
             "cv": cv,
             "guidelines": effective_guidelines,
-            "output_dir": str(out_root),
-            "max_revisions": default_max_revisions() if max_revisions is None else max_revisions,
+            "max_revisions": limit,
+            "jd_files": jd_files,
         }
-        if jd_files:
-            payload["jd_files"] = jd_files
-        result = await get_graph().ainvoke(payload)
-        outputs = result["outputs"]
+        steps = 4 + (len(pending) + len(jd_files)) * (5 + 2 * limit)
+        result = await get_graph().ainvoke(payload, config={"recursion_limit": steps})
+        generated = result["outputs"]
 
-    prepared: list[dict] = []
-    for item in outputs:
-        cached = bool(item.get("cached"))
-        paths = (
-            output_paths(out_root, item["company"], item["role"], pdf_base)
-            if cached
-            else write_draft_outputs(out_root, item, pdf_base)
-        )
-        prepared.append(
-            {
-                **item,
-                "cached": cached,
-                "paths": paths,
-                "out_root": out_root,
-                "cv_source": cv,
-                "guidelines": effective_guidelines,
-                "resume_pdf_basename": pdf_base,
-            }
-        )
-    return prepared
+    # Intake preserves the order of URLs, followed by attachments.
+    fresh = iter(generated)
+    outputs = [hits[url] if url in hits else next(fresh) for url in urls]
+    outputs.extend(fresh)
+    return [
+        await _prepare_output(item, out_root, cv, effective_guidelines, pdf_base, cache_key)
+        for item in outputs
+    ]
 
 
 async def revise_tailor(
@@ -106,31 +130,26 @@ async def revise_tailor(
 ) -> dict:
     """Re-run tailor -> verify using human feedback without re-scraping or re-parsing."""
     cv = prepare_cv_for_agent(cv)
+    if not cv:
+        raise ValueError("Provide a non-empty source CV.")
     pdf_base = resume_pdf_basename or default_resume_pdf_basename()
     out_root = Path(output_dir) if output_dir else default_output_dir()
     out_root.mkdir(parents=True, exist_ok=True)
+    limit = default_max_revisions() if max_revisions is None else max_revisions
     payload: dict = {
         "current_jd": jd,
         "cv": cv,
         "guidelines": guidelines,
-        "output_dir": str(out_root),
         "plan": plan,
         "draft": None,
         "previous_markdown": previous_markdown,
         "feedback": [user_feedback.strip()],
         "revision": 0,
-        "max_revisions": default_max_revisions() if max_revisions is None else max_revisions,
+        "max_revisions": limit,
         "trace": [],
     }
     result = await get_revision_graph().ainvoke(payload)
     item = result["outputs"][0]
-    paths = write_draft_outputs(out_root, item, pdf_base)
-    return {
-        **item,
-        "cached": False,
-        "paths": paths,
-        "out_root": out_root,
-        "cv_source": cv,
-        "guidelines": guidelines,
-        "resume_pdf_basename": pdf_base,
-    }
+    return await _prepare_output(
+        item, out_root, cv, guidelines, pdf_base, _cache_key(cv, guidelines, limit)
+    )

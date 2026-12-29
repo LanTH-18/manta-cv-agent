@@ -1,6 +1,6 @@
 """Keep personal CV data on the host, not inside the image or container disk.
 
-In Docker, master_cv.md and outputs/ must be bind-mounted from the host.
+In Docker, master_cv.md, cv_guidelines.md and outputs/ must be bind-mounted from the host.
 A plain `docker run` without those mounts is refused so drafts cannot land
 in the container filesystem and vanish (or leak) when the container is removed.
 """
@@ -21,7 +21,7 @@ def _cv_path() -> Path:
 
 
 def host_data_paths() -> list[Path]:
-    return [_cv_path(), _output_dir()]
+    return [_cv_path(), Path("cv_guidelines.md"), _output_dir()]
 
 
 def require_host_storage() -> None:
@@ -32,17 +32,16 @@ def require_host_storage() -> None:
         return
 
     missing: list[str] = []
-    cv = _cv_path().resolve()
-    if not cv.is_file() or not cv.is_mount():
-        missing.append(str(cv))
-    out = _output_dir().resolve()
-    if not out.is_mount():
-        missing.append(str(out))
+    for path in host_data_paths():
+        target = path.resolve()
+        correct_type = target.is_dir() if path == _output_dir() else target.is_file()
+        if not correct_type or not target.is_mount():
+            missing.append(str(target))
     if missing:
         raise SystemExit(
             "Personal data must stay on the host. These paths are not mounted: "
             + ", ".join(missing)
-            + ". Start with `docker compose up` so ./master_cv.md and ./outputs "
+            + ". Start with `docker compose up` so master_cv.md, cv_guidelines.md and outputs/ "
             "on the host are mounted into the container."
         )
 
